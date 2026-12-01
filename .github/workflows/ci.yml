@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Design tokens
+        run: ./scripts/check-design-tokens.sh
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
+  # The companion owns its own lockfile and build, so the workspace jobs above
+  # never compile it. Check both halves here.
+  companion:
+    name: Companion (Svelte + Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Design tokens
+        run: ./scripts/check-design-tokens.sh
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend dependencies
+        working-directory: apps/companion
+        run: bun install --frozen-lockfile
+
+      - name: Frontend check
+        working-directory: apps/companion
+        run: bun run check
+
+      - name: Frontend build
+        working-directory: apps/companion
+        run: bun run build
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: companion
+          workspaces: apps/companion/src-tauri
+
+      - name: Rust format
+        working-directory: apps/companion/src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Rust clippy
+        working-directory: apps/companion/src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Rust test
+        working-directory: apps/companion/src-tauri
+        run: cargo test --locked
+
+  # Nothing else compiles the Windows-only choices: `ui-shell` swaps glow for
+  # wgpu under `cfg(windows)`, and the release workflow only runs on a tag. A
+  # tag is a poor place to find out the till no longer builds there.
+  windows:
+    name: Windows (build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+
+      - name: Build
+        run: cargo build --locked -p desktop
+
+  # Proves the release path still produces a binary Debian 12 can load. The
+  # main `rust` job runs on the runner's own (newer) glibc, so it cannot catch a
+  # dependency that quietly raises the floor.
+  linux-compat:
+    name: Linux glibc floor (2.35)
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04
+    steps:
+      - name: Install git for checkout
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates
+
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: ./scripts/install-linux-build-deps.sh
+
+      # Distinct cache key: artifacts compiled against the runner's newer glibc
+      # must not leak into this job, or the floor check would pass on a stale
+      # binary.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-glibc-2.35
+
+      - name: Build
+        run: cargo build --locked -p desktop
+
+      - name: Check glibc floor
+        run: ./scripts/check-glibc-baseline.sh 2.35 target/debug/desktop

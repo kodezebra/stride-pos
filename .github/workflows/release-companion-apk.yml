@@ -1,0 +1,139 @@
+name: Companion APK
+
+# Signed release APK for phones and Waydroid. Manual runs upload an artifact;
+# pos-v* tag builds also attach the APK to the GitHub Release. Tauri builds an
+# unsigned APK, so CI signs it with the repository's APK_* secrets before the
+# artifact is published.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'pos-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: companion-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install SDK platform, build tools and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+
+      - name: Export Android paths
+        run: |
+          SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev pkg-config
+
+      - name: Install Android Rust targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend dependencies
+        working-directory: apps/companion
+        run: bun install --frozen-lockfile
+
+      - name: Generate Android project
+        working-directory: apps/companion
+        run: bun run tauri android init
+
+      - name: Build APK
+        working-directory: apps/companion
+        run: bun run tauri android build --apk
+
+      - name: Prepare signing key
+        id: signing
+        env:
+          APK_KEYSTORE: ${{ secrets.APK_KEYSTORE }}
+          APK_STORE_PASS: ${{ secrets.APK_STORE_PASS }}
+          APK_ALIAS: ${{ secrets.APK_ALIAS }}
+          APK_KEY_PASS: ${{ secrets.APK_KEY_PASS }}
+        run: |
+          set -eu
+          for name in APK_KEYSTORE APK_STORE_PASS APK_ALIAS APK_KEY_PASS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::$name is missing; the companion APK would be unsigned and Android would refuse to install it." >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$APK_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/companion.jks"
+          echo "path=$RUNNER_TEMP/companion.jks" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and collect APK
+        id: apk
+        env:
+          KEYSTORE: ${{ steps.signing.outputs.path }}
+          STORE_PASS: ${{ secrets.APK_STORE_PASS }}
+          ALIAS: ${{ secrets.APK_ALIAS }}
+          KEY_PASS: ${{ secrets.APK_KEY_PASS }}
+        run: |
+          set -eu
+          ROOT=apps/companion/src-tauri/gen/android/app/build/outputs/apk
+          # `tauri android build --apk` builds release by default and leaves the
+          # APK unsigned. Pick the universal APK, never a debug one.
+          APK=$(find "$ROOT/universal/release" -type f -name '*-release-unsigned.apk' 2>/dev/null | head -n 1 || true)
+          if [ -z "$APK" ]; then
+            APK=$(find "$ROOT" -type f -name '*-release-unsigned.apk' 2>/dev/null | head -n 1 || true)
+          fi
+          test -n "$APK" || { echo "::error::No unsigned release APK was produced by the build." >&2; exit 1; }
+          echo "Found $APK"
+
+          if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#pos-v}"
+          else
+            VERSION=$(node -p "require('./apps/companion/package.json').version")
+          fi
+          OUT="zedko-companion-${VERSION}.apk"
+
+          SIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$SIGNER" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$STORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out "$OUT" "$APK"
+          # Fail the job rather than publish an APK Android cannot install.
+          "$SIGNER" verify --print-certs "$OUT"
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zedko-companion
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+      - name: Attach APK to release
+        if: startsWith(github.ref, 'refs/tags/pos-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: ${{ steps.apk.outputs.path }}
+          fail_on_unmatched_files: true

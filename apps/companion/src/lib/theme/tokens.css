@@ -1,0 +1,77 @@
+/*
+ * Ported from zedko-shared/crates/ui-kit/src/tokens.rs (spacing, radii, TYPE)
+ * and apps/desktop/src/theme.rs (LIGHT/DARK palettes). Keep values in sync;
+ * see PARITY.md. Only the palette roles are themeable -- geometry and type
+ * are the same in every appearance.
+ */
+
+:root {
+  /* Zedko POS default palette — neutral paper, one blue accent (theme.rs LIGHT). */
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-alt: #eef0f3;
+  --text: #101828;
+  --text-muted: #667085;
+  --accent-default: #2563eb;
+  --accent-text-default: #ffffff;
+  --accent-soft-default: #e8eefe;
+  --accent: var(--accent-default);
+  --accent-text: var(--accent-text-default);
+  --accent-soft: var(--accent-soft-default);
+  --border: #e4e7ec;
+  --border-strong: #667085;
+  --danger: #b42318;
+  --success: #067647;
+  --warning: #b54708;
+
+  /* Spacing scale: 2 / 4 / 8 / 12 / 16 / 24 */
+  --space-xxs: 2px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+
+  /* Radii: controls / cards / dialogs / pills (ui-kit RADII). */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Type scale from ui-kit TYPE, in CSS px. */
+  --type-small: 13px;
+  --type-status: 13.5px;
+  --type-body: 16px;
+  --type-button: 16px;
+  --type-heading: 22px;
+  --type-kpi: 30px;
+  --type-total: 34px;
+  --type-receipt: 13px;
+
+  /* Chrome geometry */
+  --rail-width: 64px;
+  --status-height: 36px;
+  --nav-row: 52px;
+  --touch: 48px;
+  --touch-lg: 56px;
+
+  --font-proportional: 'Open Sans', system-ui, -apple-system, sans-serif;
+  --font-numeric: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+[data-theme='dark'] {
+  /* Zedko POS dark palette — neutral graphite (theme.rs DARK). */
+  --bg: #0b1220;
+  --surface: #131c2b;
+  --surface-alt: #1d2939;
+  --text: #f9fafb;
+  --text-muted: #98a2b3;
+  --accent: #2563eb;
+  --accent-text: #ffffff;
+  --accent-soft: #1e3a63;
+  --border: #2d3a4b;
+  --border-strong: #667085;
+  --danger: #f97066;
+  --success: #32d583;
+  --warning: #fdb022;
+}
