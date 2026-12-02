@@ -73,6 +73,12 @@ egui = "0.36.2"
 # SVG rendering for icon sets; `egui-lucide` bakes icon paths as SVG.
 egui_extras = { version = "0.36.2", features = ["svg"] }
 egui-lucide = "0.1.0"
+# License activation: SHA-256 for the machine id, base64url for JWT parts, and
+# Ed25519 for the offline signature check. All three are already cached, so the
+# till's offline build stays offline.
+sha2 = "0.10.9"
+base64 = "0.22.1"
+ed25519-dalek = "3.0.0"
 # The computer's own file chooser, for import and export. Nothing is linked
 # against: on Linux it is the desktop portal, reached through a `libdbus` that
 # is loaded at run time (`zenity` when there is none), and on Windows it is the

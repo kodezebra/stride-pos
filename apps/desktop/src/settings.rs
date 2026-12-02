@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ui_kit::theme::Theme;
 use ui_kit::tokens::{DensityChoice, Rgb};
 
+use crate::license::LicenseConfig;
 use crate::scan::ScanConfig;
 use crate::sync::SyncConfig;
 
@@ -58,6 +59,9 @@ pub struct Settings {
     /// [`DEFAULT_EXPIRY_WARNING_DAYS`], so an upgraded settings file gets the
     /// same warning a fresh till does.
     pub expiry_warning_days: Option<i64>,
+    /// The local license server, the key typed in Settings and the token that
+    /// came back. Prototype scope: the till does not gate selling on it yet.
+    pub license: LicenseConfig,
 }
 
 /// The warning window a shop gets without choosing one.
