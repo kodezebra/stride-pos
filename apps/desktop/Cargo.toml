@@ -27,6 +27,7 @@ rusqlite.workspace = true
 sha2.workspace = true
 tiny_http.workspace = true
 tracing.workspace = true
+ureq = "2"
 uuid.workspace = true
 
 [lints]

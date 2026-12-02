@@ -12,13 +12,13 @@
 //! HTTP runs on a worker thread, like the firewall probe: the frame loop must
 //! never block on a socket that may time out.
 
+use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use lan_http::{Client, Endpoint, Request};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -157,42 +157,43 @@ pub fn machine_id(device_id: &str) -> String {
     )
 }
 
-/// Parse a `http://host[:port]` server address into a LAN endpoint.
-///
-/// HTTPS is refused rather than silently downgraded: this prototype has no TLS
-/// stack and must not pretend a certificate was checked.
-pub fn endpoint(server: &str) -> Result<Endpoint, String> {
-    let trimmed = server.trim();
-    let authority = trimmed
-        .strip_prefix("http://")
-        .ok_or_else(|| "Use an http:// address for a local license server.".to_owned())?;
-    let authority = authority
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('/');
+/// Normalize an `http://` (local) or `https://` (Cloudflare/live) server URL.
+pub fn base_url(server: &str) -> Result<String, String> {
+    let trimmed = server.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "Use an http:// or https:// address for the license server.".to_owned())?;
+    let authority = rest.split('/').next().unwrap_or_default();
     if authority.is_empty() || authority.contains(['@', '?', '#', ' ']) {
-        return Err("The license server address is not a plain host and port.".to_owned());
+        return Err("The license server address is not a valid host.".to_owned());
     }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() => {
-            let port = port
-                .parse::<u16>()
-                .map_err(|_| "The license server port is not a number.".to_owned())?;
-            (host.to_owned(), port)
+    if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() || port.parse::<u16>().is_err() {
+            return Err("The license server port is not a number.".to_owned());
         }
-        _ => (authority.to_owned(), 80),
-    };
-    Ok(Endpoint::new(host, port))
+    }
+    Ok(trimmed.to_owned())
 }
 
-fn send(endpoint: &Endpoint, request: Request) -> Result<serde_json::Value, String> {
-    match Client::new().request(endpoint, &request) {
-        Ok(response) if response.is_success() => serde_json::from_slice(&response.body)
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .build()
+}
+
+fn send(base: &str, path: &str, body: Vec<u8>) -> Result<serde_json::Value, String> {
+    let url = format!("{base}{path}");
+    match agent()
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_bytes(&body)
+    {
+        Ok(response) => serde_json::from_reader(response.into_reader())
             .map_err(|error| format!("The license server sent unreadable JSON: {error}")),
-        Ok(response) => Err(format!("The license server answered {}.", response.status)),
-        Err(lan_http::Error::Status { status, body }) => {
-            let message = serde_json::from_slice::<serde_json::Value>(&body)
+        Err(ureq::Error::Status(status, response)) => {
+            let body = response.into_string().unwrap_or_default();
+            let message = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|json| json["error"]["message"].as_str().map(str::to_owned))
                 .unwrap_or_default();
@@ -206,10 +207,18 @@ fn send(endpoint: &Endpoint, request: Request) -> Result<serde_json::Value, Stri
     }
 }
 
-fn get(endpoint: &Endpoint, path: &str) -> Result<Vec<u8>, String> {
-    match Client::new().request(endpoint, &Request::get(path)) {
-        Ok(response) if response.is_success() => Ok(response.body),
-        Ok(response) => Err(format!("The license server answered {}.", response.status)),
+fn get(base: &str, path: &str) -> Result<Vec<u8>, String> {
+    let url = format!("{base}{path}");
+    match agent().get(&url).call() {
+        Ok(response) => {
+            let mut buf = Vec::new();
+            response
+                .into_reader()
+                .read_to_end(&mut buf)
+                .map_err(|error| format!("Could not read response from license server: {error}"))?;
+            Ok(buf)
+        }
+        Err(ureq::Error::Status(status, _)) => Err(format!("The license server answered {status}.")),
         Err(error) => Err(format!("Could not reach the license server: {error}")),
     }
 }
@@ -374,8 +383,8 @@ pub fn activate(
     key: &str,
     machine_id: &str,
 ) -> Result<(String, Option<String>, String, String), String> {
-    let endpoint = endpoint(server)?;
-    let pem = String::from_utf8(get(&endpoint, "/v1/public-key")?)
+    let base = base_url(server)?;
+    let pem = String::from_utf8(get(&base, "/v1/public-key")?)
         .map_err(|_| "The published public key is not UTF-8.".to_owned())?;
     if !key_is_pinned(&pem) {
         return Err(
@@ -394,10 +403,7 @@ pub fn activate(
         "machine_id": machine_id,
         "device_label": label,
     });
-    let json = send(
-        &endpoint,
-        Request::post("/v1/activate", body.to_string().into_bytes()),
-    )?;
+    let json = send(&base, "/v1/activate", body.to_string().into_bytes())?;
     let token = json["token"]
         .as_str()
         .ok_or_else(|| "The server did not return a token.".to_owned())?
@@ -410,15 +416,12 @@ pub fn activate(
 /// Ask the server to revoke an activation. The secret is one-time: a replay
 /// cannot free a seat a second time.
 pub fn deactivate(server: &str, machine_id: &str, secret: &str) -> Result<(), String> {
-    let endpoint = endpoint(server)?;
+    let base = base_url(server)?;
     let body = serde_json::json!({
         "machine_id": machine_id,
         "deactivate_secret": secret,
     });
-    send(
-        &endpoint,
-        Request::post("/v1/deactivate", body.to_string().into_bytes()),
-    )?;
+    send(&base, "/v1/deactivate", body.to_string().into_bytes())?;
     Ok(())
 }
 
@@ -430,12 +433,9 @@ pub fn refresh(
     _pem: &str,
     machine_id: &str,
 ) -> Result<(String, String), String> {
-    let endpoint = endpoint(server)?;
+    let base = base_url(server)?;
     let body = serde_json::json!({ "token": token });
-    let json = send(
-        &endpoint,
-        Request::post("/v1/verify", body.to_string().into_bytes()),
-    )?;
+    let json = send(&base, "/v1/verify", body.to_string().into_bytes())?;
     let token = json["token"]
         .as_str()
         .ok_or_else(|| "The server did not return a refreshed token.".to_owned())?
@@ -724,11 +724,17 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_http_addresses_are_accepted() {
-        assert_eq!(endpoint(DEFAULT_SERVER).unwrap().port, 8787);
-        assert_eq!(endpoint("http://192.168.1.5:9000/").unwrap().port, 9000);
-        assert!(endpoint("https://example.com").is_err());
-        assert!(endpoint("localhost:8787").is_err());
-        assert!(endpoint("http://").is_err());
+    fn both_http_and_https_addresses_are_accepted() {
+        assert_eq!(base_url(DEFAULT_SERVER).unwrap(), "http://127.0.0.1:8787");
+        assert_eq!(
+            base_url("http://192.168.1.5:9000/").unwrap(),
+            "http://192.168.1.5:9000"
+        );
+        assert_eq!(
+            base_url("https://license.example.com/").unwrap(),
+            "https://license.example.com"
+        );
+        assert!(base_url("localhost:8787").is_err());
+        assert!(base_url("http://").is_err());
     }
 }
