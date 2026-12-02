@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Zedko POS
+Comment=A till for small shops
+Exec=zedko-pos
+Icon=zedko-pos
+Categories=Office;
+Terminal=false

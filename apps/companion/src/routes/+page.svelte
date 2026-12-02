@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { assets } from '$app/paths';
   import { session } from '$lib/stores/session.svelte';
   import { formatMoney } from '$lib/money';
   import { cart } from '$lib/stores/cart.svelte';
@@ -20,7 +21,10 @@
 
 <div class="page">
   <header class="topbar">
-    <span class="eyebrow">Zedko Companion</span>
+    <span class="brand">
+      <img src={`${assets}/zedko-pos.png`} alt="" width="28" height="28" />
+      <span class="eyebrow">Zedko Companion</span>
+    </span>
     <span class="chip">⚡ {session.status?.battery ?? '--'}%</span>
   </header>
 
@@ -74,6 +78,16 @@
     align-items: center;
     justify-content: space-between;
     padding: var(--space-md) 0;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .brand img {
+    display: block;
   }
 
   .hero {

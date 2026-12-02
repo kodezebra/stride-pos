@@ -138,12 +138,17 @@ fn main() -> ExitCode {
         );
         let app = shell::PosShell::new(state, prefs_path);
 
+        // The logo is compiled into the binary, so a till installed from the
+        // package has its icon even though no asset file travels with it.
+        let icon = ui_shell::icon_from_png_bytes(include_bytes!("../assets/zedko-pos.png"))
+            .expect("the bundled POS logo must be a valid PNG");
+
         regions::run_app(
             APP_NAME,
             theme,
             LIGHT,
             DARK,
-            Window::default(),
+            Window::default().with_icon(icon),
             app,
             |ui, app| app.draw(ui),
         )?;
