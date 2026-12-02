@@ -66,6 +66,8 @@ pub use suppliers::{
 
 // The export runs from the picker, which knows a directory and not a screen.
 pub(crate) use catalog::run_export;
+// The shell draws this whole-screen lock outside the module tree.
+pub(crate) use settings::license_lock_screen;
 
 // Re-exported at the module root because the shell and the payment screen reach
 // for these by name; the rest stay inside the module tree.

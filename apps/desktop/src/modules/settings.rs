@@ -1424,9 +1424,38 @@ pub(super) fn receipt_sample(ui: &mut egui::Ui, state: &State) {
 ///
 /// Pressing Activate commits the draft key and server address automatically so
 /// pasting a key and clicking Activate works in one step.
-pub(super) fn license_card(ui: &mut egui::Ui, state: &mut State) {
+/// The whole-screen license lock. It keeps the license card reachable: a shop
+/// that renews must be able to activate the new key without a reinstall.
+pub(crate) fn license_lock_screen(ui: &mut egui::Ui, state: &mut State) {
     let palette = theme::current(ui.ctx());
-    let activated = !state.settings.license.token.is_empty();
+    let reason = crate::license::lock_reason(&state.settings.license)
+        .unwrap_or("This till's license is not active.");
+    ui.add_space(SPACING.lg);
+    ui.vertical_centered(|ui| {
+        ui.label(components::semibold("This till is locked").size(TYPE.body));
+        ui.add_space(SPACING.sm);
+        ui.label(
+            egui::RichText::new(reason)
+                .size(TYPE.small)
+                .color(palette.danger),
+        );
+        ui.add_space(SPACING.xs);
+        ui.label(
+            egui::RichText::new("Activate a valid key below to unlock the till.")
+                .size(TYPE.small)
+                .color(palette.text_muted),
+        );
+    });
+    ui.add_space(SPACING.lg);
+    license_card(ui, state);
+}
+
+pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
+    let palette = theme::current(ui.ctx());
+    // A revoked or expired token is not an activation, even while it is still
+    // stored: the card must offer the new-key form on the lock screen.
+    let locked = crate::license::license_locked(&state.settings.license);
+    let activated = !state.settings.license.token.is_empty() && !locked;
     let server_dirty = state.license_server_draft.trim() != state.settings.license.server_url;
 
     components::card(ui, |ui| {
@@ -1503,6 +1532,16 @@ pub(super) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                     state.license_activate_requested = true;
                 }
             });
+            if !state.settings.license.token.is_empty() {
+                // A till past its offline grace may only need a connection, not
+                // a new key: let it check in from the lock screen too.
+                ui.add_space(SPACING.sm);
+                ui.add_enabled_ui(!state.license.busy, |ui| {
+                    if actions::quiet(ui, "Check status").clicked() {
+                        state.license_refresh_requested = true;
+                    }
+                });
+            }
         } else {
             let key = &state.settings.license.license_key;
             if !key.is_empty() {

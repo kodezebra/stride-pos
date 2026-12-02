@@ -826,6 +826,21 @@ fn pay_does_nothing_on_an_empty_cart() {
 }
 
 #[test]
+fn a_revoked_license_writes_no_sale() {
+    let (mut state, path) = state("revoked-sale", Currency::UGX);
+    state.cart = vec![line("Sugar", 1, 400)];
+    state.settings.license.revoked_at = crate::license::now_seconds();
+
+    state.start_payment();
+    state.confirm_payment();
+
+    assert_eq!(crate::db::totals(&state.store, 3, None), (0, 0));
+    assert_eq!(state.cart.len(), 1);
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn tapping_a_listed_sale_opens_its_receipt() {
     let (mut state, path) = state("sale-open", Currency::UGX);
     state.cart = vec![line("Sugar", 1, 400)];

@@ -284,7 +284,8 @@ impl PosShell {
             license.deactivate_secret.clear();
             license.public_key_pem.clear();
             license.last_check_in = 0;
-            license.revoked_at = 0;
+            // Forgetting local data is not a way out of a revocation: only a
+            // successful activation clears that flag.
             self.state.license_key_draft.clear();
             self.state.license = crate::license::status_from_config(license);
             self.state.settings_dirty = true;
@@ -383,6 +384,21 @@ impl PosShell {
         if self.state.dialog_busy() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(120));
+        }
+
+        // A license that is revoked, expired or past its offline grace owns the
+        // whole screen. The card on it stays reachable so a renewed key can be
+        // activated without a reinstall.
+        if crate::license::license_locked(&self.state.settings.license) {
+            let palette = ui_kit::theme::current(ui.ctx());
+            ui.painter().rect_filled(
+                ui.max_rect(),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from(palette.bg),
+            );
+            crate::modules::license_lock_screen(ui, &mut self.state);
+            self.persist();
+            return;
         }
 
         // Locked is a whole screen, not a modal over the workspace: the takings

@@ -721,6 +721,19 @@ impl State {
     /// several tenders before any money is written: the write happens once, on
     /// the tender that clears the balance.
     fn finish_sale(&mut self) {
+        // The lock screen keeps the workspace out of reach, but hotkeys and
+        // queued actions must not write a sale behind an expired or revoked
+        // license either.
+        if crate::license::license_locked(&self.settings.license) {
+            if let Some(payment) = self.payment.as_mut() {
+                payment.error = Some(
+                    "This till's license is not active. Selling is blocked until a valid key is activated."
+                        .to_owned(),
+                );
+            }
+            return;
+        }
+
         // Own the tender data before the first mutable borrow: the terms borrow
         // the strings, and `ensure_shift` needs the whole state.
         let payment = self.payment.as_ref();

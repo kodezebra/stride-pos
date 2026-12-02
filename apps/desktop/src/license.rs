@@ -27,7 +27,9 @@ pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8787";
 
 /// The window during which a till that cannot reach the server still accepts
 /// its last token. The server refreshes inside the same window on `/v1/verify`.
-pub const GRACE_SECONDS: i64 = 45 * 24 * 60 * 60;
+/// One week: long enough for a bad connection, short enough that an expired
+/// license has to be renewed promptly.
+pub const GRACE_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 const ISSUER: &str = "zedko-license";
 const AUDIENCE: &str = "pos";
@@ -391,22 +393,47 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// Check the signature and the claims a local token carries.
-///
-/// This is offline: it neither asks the server nor writes anything. Revocation
-/// still needs `/v1/verify`; the grace window is what bridges an offline shop.
-pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String> {
+/// Why a saved token cannot be used, with the two time-based cases kept apart
+/// so the till can tell "renew" from "re-activate" without reading error text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VerifyError {
+    Malformed(String),
+    Expired,
+    LicenseExpired,
+}
+
+impl From<String> for VerifyError {
+    fn from(message: String) -> Self {
+        Self::Malformed(message)
+    }
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed(message) => formatter.write_str(message),
+            Self::Expired => formatter.write_str("The activation token has expired."),
+            Self::LicenseExpired => {
+                formatter.write_str("This license has reached its expiry date.")
+            }
+        }
+    }
+}
+
+fn verify_inner(token: &str, pem: &str, machine_id: &str) -> Result<Claims, VerifyError> {
     let mut parts = token.split('.');
     let (header, payload, signature) =
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(header), Some(payload), Some(signature), None) => (header, payload, signature),
-            _ => return Err("The activation token is not a JWT.".to_owned()),
+            _ => return Err("The activation token is not a JWT.".to_owned().into()),
         };
 
     let header_json: serde_json::Value = serde_json::from_slice(&b64decode(header)?)
         .map_err(|error| format!("The token header is unreadable: {error}"))?;
     if header_json["alg"] != "EdDSA" {
-        return Err("The activation token uses an unsupported signature.".to_owned());
+        return Err("The activation token uses an unsupported signature."
+            .to_owned()
+            .into());
     }
 
     let signature = b64decode(signature)?;
@@ -415,24 +442,62 @@ pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String
     let signed = format!("{header}.{payload}");
     public_key(pem)?
         .verify(signed.as_bytes(), &signature)
-        .map_err(|_| "The activation token has a bad signature.".to_owned())?;
+        .map_err(|_| {
+            VerifyError::Malformed("The activation token has a bad signature.".to_owned())
+        })?;
 
     let claims: Claims = serde_json::from_slice(&b64decode(payload)?)
         .map_err(|error| format!("The token claims are unreadable: {error}"))?;
     let now = now_seconds();
     if claims.iss != ISSUER || claims.aud != AUDIENCE {
-        return Err("The activation token is for another app.".to_owned());
+        return Err("The activation token is for another app.".to_owned().into());
     }
     if !machine_id.is_empty() && claims.mid != machine_id {
-        return Err("The activation token belongs to another machine.".to_owned());
+        return Err("The activation token belongs to another machine."
+            .to_owned()
+            .into());
     }
     if claims.iat > now + 60 || claims.exp + GRACE_SECONDS <= now {
-        return Err("The activation token has expired.".to_owned());
+        return Err(VerifyError::Expired);
     }
     if claims.lexp.is_some_and(|expires| expires <= now) {
-        return Err("This license has reached its expiry date.".to_owned());
+        return Err(VerifyError::LicenseExpired);
     }
     Ok(claims)
+}
+
+/// Check the signature and the claims a local token carries.
+///
+/// This is offline: it neither asks the server nor writes anything. Revocation
+/// still needs `/v1/verify`; the grace window is what bridges an offline shop.
+pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String> {
+    verify_inner(token, pem, machine_id).map_err(|error| error.to_string())
+}
+
+/// Whether this till must stop working: a confirmed revocation, a license whose
+/// paid period ended, or a token too old for the offline grace window. A shop
+/// that has never been told about a revocation keeps its grace, by design.
+pub fn license_locked(config: &LicenseConfig) -> bool {
+    lock_reason(config).is_some()
+}
+
+/// The one-line reason for the lock screen.
+pub fn lock_reason(config: &LicenseConfig) -> Option<&'static str> {
+    if config.revoked_at > 0 {
+        return Some("This license was revoked by the license server.");
+    }
+    if config.token.is_empty() {
+        return None;
+    }
+    match verify_inner(&config.token, PINNED_PUBLIC_KEY_PEM, &config.machine_id) {
+        Err(VerifyError::Expired) => Some(
+            "The offline grace window has ended. Connect to the license server and check status.",
+        ),
+        Err(VerifyError::LicenseExpired) => {
+            Some("This license has expired. Renew it and activate a new key.")
+        }
+        _ => None,
+    }
 }
 
 /// Exchange a key for a token, checking the signature before accepting it.
@@ -789,6 +854,58 @@ mod tests {
         let signature = URL_SAFE_NO_PAD.encode(signing.sign(signed.as_bytes()).to_bytes());
         let forged = format!("{signed}.{signature}");
         assert!(verify(&forged, &pem, &mid).is_err());
+    }
+
+    #[test]
+    fn expiry_and_a_finished_grace_lock_the_till_for_different_reasons() {
+        let (signing, pem) = keypair();
+        let mid = machine_id("install-a");
+        let now = now_seconds();
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA","typ":"JWT"}"#);
+        let claims = serde_json::json!({
+            "mid": mid, "aid": "activation-id", "tier": "standard", "seats": 2,
+            "lexp": now - 10, "iss": ISSUER, "aud": AUDIENCE,
+            "sub": "license-hash", "iat": now - 60, "exp": now + 3600,
+        });
+        let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+        let signed = format!("{header}.{payload}");
+        let signature = URL_SAFE_NO_PAD.encode(signing.sign(signed.as_bytes()).to_bytes());
+        let expired_license = format!("{signed}.{signature}");
+        assert_eq!(
+            verify_inner(&expired_license, &pem, &mid).unwrap_err(),
+            VerifyError::LicenseExpired
+        );
+
+        let stale_token = token(&signing, &mid, now - GRACE_SECONDS - 60);
+        assert_eq!(
+            verify_inner(&stale_token, &pem, &mid).unwrap_err(),
+            VerifyError::Expired
+        );
+
+        // A token inside grace is still usable: the till must not lock on an
+        // ordinary offline day.
+        let inside_grace = token(&signing, &mid, now - 60);
+        assert!(verify_inner(&inside_grace, &pem, &mid).is_ok());
+    }
+
+    #[test]
+    fn a_confirmed_revocation_locks_the_till() {
+        let mut config = LicenseConfig::default();
+        assert!(!license_locked(&config));
+        mark_revoked(&mut config);
+        assert!(license_locked(&config));
+        assert_eq!(
+            lock_reason(&config),
+            Some("This license was revoked by the license server.")
+        );
+        // A token signed by another key is not proof of a revocation.
+        let (signing, _) = keypair();
+        let mid = machine_id("install-a");
+        config.revoked_at = 0;
+        config.token = token(&signing, &mid, now_seconds() + 3600);
+        config.machine_id = mid;
+        assert!(!license_locked(&config));
     }
 
     #[test]
