@@ -88,7 +88,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 [[package]]
 name = "app-boot"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "anyhow",
  "directories",
@@ -435,7 +435,7 @@ dependencies = [
 [[package]]
 name = "config"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "anyhow",
  "serde",
@@ -1668,7 +1668,7 @@ dependencies = [
 [[package]]
 name = "lan-http"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "getrandom 0.3.4",
  "tiny_http",
@@ -1835,7 +1835,7 @@ dependencies = [
 [[package]]
 name = "money"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "iso_currency",
 ]
@@ -2547,7 +2547,7 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 [[package]]
 name = "printing"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 
 [[package]]
 name = "proc-macro-crate"
@@ -3184,7 +3184,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "anyhow",
  "rusqlite",
@@ -3488,7 +3488,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 [[package]]
 name = "ui-kit"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "egui",
  "egui-lucide",
@@ -3498,7 +3498,7 @@ dependencies = [
 [[package]]
 name = "ui-shell"
 version = "0.1.0"
-source = "git+https://github.com/kodezebra/zedko-shared?rev=4d856150a3b132a67b54ad4a7bc2879760452b3b#4d856150a3b132a67b54ad4a7bc2879760452b3b"
+source = "git+https://github.com/kodezebra/zedko-shared?rev=c5697ea5c028f1f50fa104892a8633b70fc33f49#c5697ea5c028f1f50fa104892a8633b70fc33f49"
 dependencies = [
  "eframe",
  "egui",
