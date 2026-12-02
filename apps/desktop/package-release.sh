@@ -23,6 +23,8 @@ case "$target" in
   *)            distro="$target" ;;
 esac
 base="${name}-${version}-${distro}"
+desktop_file="apps/desktop/assets/${name}.desktop"
+app_icon="apps/desktop/assets/${name}.png"
 mkdir -p "$outdir"
 
 if [[ "$target" == *-pc-windows-msvc ]]; then
@@ -45,9 +47,12 @@ fi
 # Linux: tar.gz, .deb (Debian/Ubuntu) and .rpm (Fedora/RHEL).
 root="${outdir}/${base}"
 rm -rf "$root"
-mkdir -p "$root/usr/bin" "$root/usr/share/doc/${name}"
+mkdir -p "$root/usr/bin" "$root/usr/share/doc/${name}" \
+    "$root/usr/share/applications" "$root/usr/share/icons/hicolor/512x512/apps"
 install -m 0755 "$binary" "$root/usr/bin/${name}"
 cp README.md "$root/usr/share/doc/${name}/README.md"
+cp "$desktop_file" "$root/usr/share/applications/${name}.desktop"
+cp "$app_icon" "$root/usr/share/icons/hicolor/512x512/apps/${name}.png"
 
 # Source tarball.
 (cd "$outdir" && tar -czf "${base}.tar.gz" "$base")
@@ -56,7 +61,8 @@ rm -rf "$root"
 # Debian package.
 debroot="${outdir}/${base}-deb"
 rm -rf "$debroot"
-mkdir -p "$debroot/DEBIAN" "$debroot/usr/bin" "$debroot/usr/share/doc/${name}"
+mkdir -p "$debroot/DEBIAN" "$debroot/usr/bin" "$debroot/usr/share/doc/${name}" \
+    "$debroot/usr/share/applications" "$debroot/usr/share/icons/hicolor/512x512/apps"
 cat > "$debroot/DEBIAN/control" <<EOF
 Package: ${name}
 Version: ${version}
@@ -70,6 +76,8 @@ Description: Zedko point-of-sale desktop till
 EOF
 install -m 0755 "$binary" "$debroot/usr/bin/${name}"
 cp README.md "$debroot/usr/share/doc/${name}/README.md"
+cp "$desktop_file" "$debroot/usr/share/applications/${name}.desktop"
+cp "$app_icon" "$debroot/usr/share/icons/hicolor/512x512/apps/${name}.png"
 dpkg-deb --root-owner-group --build "$debroot" "${outdir}/${base}.deb" >/dev/null
 rm -rf "$debroot"
 
@@ -81,6 +89,8 @@ if command -v rpmbuild >/dev/null 2>&1; then
     rm -rf "$topdir"
     mkdir -p "$topdir"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
     cp "$binary" "$topdir/SOURCES/${name}"
+    cp "$desktop_file" "$topdir/SOURCES/${name}.desktop"
+    cp "$app_icon" "$topdir/SOURCES/${name}.png"
     cat > "$topdir/SPECS/${name}.spec" <<EOF
 Name:           ${name}
 Version:        ${version}
@@ -89,17 +99,24 @@ Summary:        Zedko point-of-sale desktop till
 License:        Proprietary
 BuildArch:      x86_64
 Source0:        ${name}
+Source1:        ${name}.desktop
+Source2:        ${name}.png
 Requires:       glibc >= 2.35
 
 %description
 Zedko POS is a local-first point-of-sale till for retail shops.
 
 %install
-mkdir -p %{buildroot}/usr/bin
+mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications \
+    %{buildroot}/usr/share/icons/hicolor/512x512/apps
 install -m 0755 %{SOURCE0} %{buildroot}/usr/bin/${name}
+install -m 0644 %{SOURCE1} %{buildroot}/usr/share/applications/${name}.desktop
+install -m 0644 %{SOURCE2} %{buildroot}/usr/share/icons/hicolor/512x512/apps/${name}.png
 
 %files
 /usr/bin/${name}
+/usr/share/applications/${name}.desktop
+/usr/share/icons/hicolor/512x512/apps/${name}.png
 
 %changelog
 * $(date '+%a %b %d %Y') Zedko POS <packaging@zedko.example> - ${version}-1

@@ -61,6 +61,9 @@ pub struct PosShell {
     /// written: the file name is that record, and a restored database carries
     /// its own.
     backup_checked: Option<std::time::Instant>,
+    /// Decoded once on the first frame and reused by the lock screen. Loading
+    /// a texture is a GPU upload; doing it per frame would churn for no reason.
+    brand_logo: Option<egui::TextureHandle>,
 }
 
 impl PosShell {
@@ -80,6 +83,7 @@ impl PosShell {
             firewall: crate::firewall::Service::new(),
             license: crate::license::Service::new(),
             backup_checked: None,
+            brand_logo: None,
         };
 
         // A till that was activated yesterday still checks in when it opens.
@@ -415,7 +419,10 @@ impl PosShell {
                 egui::CornerRadius::ZERO,
                 egui::Color32::from(palette.bg),
             );
-            crate::auth::lock_screen(ui, &mut self.state);
+            let logo = self
+                .brand_logo
+                .get_or_insert_with(|| crate::auth::brand_logo(ui.ctx()));
+            crate::auth::lock_screen(ui, &mut self.state, logo);
             self.persist();
             return;
         }

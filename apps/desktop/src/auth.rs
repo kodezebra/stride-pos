@@ -539,26 +539,28 @@ fn stage_wash(ui: &egui::Ui) {
     }
 }
 
-fn brand_lockup(ui: &mut egui::Ui) {
-    let palette = theme::current(ui.ctx());
+/// Decode the bundled logo once and keep the texture for the life of the app.
+///
+/// The bytes come from the product's assets, not from the shared crate; only
+/// the decoding helper is shared.
+pub fn brand_logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let icon = ui_shell::icon_from_png_bytes(include_bytes!("../assets/zedko-pos.png"))
+        .expect("the bundled POS logo must be a valid PNG");
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    ctx.load_texture("zedko-pos-logo", image, egui::TextureOptions::LINEAR)
+}
+
+fn brand_lockup(ui: &mut egui::Ui, logo: &egui::TextureHandle) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-        ui.painter().rect(
+        ui.painter().image(
+            logo.id(),
             rect,
-            egui::CornerRadius::same(RADII.md as u8),
-            egui::Color32::from(palette.accent),
-            egui::Stroke::NONE,
-            egui::StrokeKind::Inside,
-        );
-        let galley = ui.painter().layout_no_wrap(
-            crate::APP_NAME.chars().next().unwrap_or('S').to_string(),
-            egui::FontId::new(TYPE.heading, theme::semibold()),
-            egui::Color32::from(palette.accent_text),
-        );
-        ui.painter().galley(
-            rect.center() - galley.size() * 0.5,
-            galley,
-            egui::Color32::from(palette.accent_text),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
         );
         ui.add_space(SPACING.sm);
         ui.vertical(|ui| {
@@ -570,7 +572,7 @@ fn brand_lockup(ui: &mut egui::Ui) {
 
 /// The whole screen while nobody is signed in. A stage, not a form: brand at
 /// the top, one elevated surface in the middle, a quiet footer underneath.
-pub fn lock_screen(ui: &mut egui::Ui, state: &mut State) {
+pub fn lock_screen(ui: &mut egui::Ui, state: &mut State, logo: &egui::TextureHandle) {
     stage_wash(ui);
     let wide = ui.available_width() >= 900.0;
     let width: f32 = if wide { 1040.0 } else { 560.0 };
@@ -587,7 +589,7 @@ pub fn lock_screen(ui: &mut egui::Ui, state: &mut State) {
         ui.add_space(((ui.available_width() - width) * 0.5).max(0.0));
         ui.vertical(|ui| {
             ui.set_width(width);
-            brand_lockup(ui);
+            brand_lockup(ui, logo);
             ui.add_space(SPACING.xl);
             login::elevated_surface(ui, if wide { SURFACE_PAD } else { 16 }, |ui| {
                 if state.setup.code.is_some() {
