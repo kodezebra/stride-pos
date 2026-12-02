@@ -56,10 +56,19 @@ p { margin: 0 0 16px; }
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   color: var(--ink);
   font-weight: 700;
   font-size: 1.05rem;
   text-decoration: none;
+}
+
+.brand img {
+  display: block;
+  width: 30px;
+  height: 30px;
 }
 
 .site-header nav {
