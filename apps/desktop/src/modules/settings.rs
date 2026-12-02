@@ -1432,7 +1432,7 @@ pub(super) fn license_card(ui: &mut egui::Ui, state: &mut State) {
     components::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
 
-        let (detail, color) = if state.license.error.is_some() {
+        let (detail, color) = if state.license.revoked || state.license.error.is_some() {
             (state.license.detail.clone(), palette.danger)
         } else if !activated {
             (state.license.detail.clone(), palette.text_muted)
