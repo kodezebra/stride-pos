@@ -1485,7 +1485,11 @@ pub(super) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                                 220.0,
                             );
                         }
-                        let toggle = if state.license_show_key { "Hide" } else { "Show" };
+                        let toggle = if state.license_show_key {
+                            "Hide"
+                        } else {
+                            "Show"
+                        };
                         if actions::quiet_compact(ui, toggle).clicked() {
                             state.license_show_key = !state.license_show_key;
                         }

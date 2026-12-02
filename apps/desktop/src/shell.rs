@@ -333,8 +333,9 @@ impl PosShell {
                     self.state.license_key_draft.clear();
                     self.state.license_confirm_deactivate = false;
                     self.state.license = crate::license::Status {
-                        detail: "Deactivated. The seat is free and this till no longer keeps the key."
-                            .to_owned(),
+                        detail:
+                            "Deactivated. The seat is free and this till no longer keeps the key."
+                                .to_owned(),
                         error: None,
                         expiring_soon: false,
                         busy: false,
