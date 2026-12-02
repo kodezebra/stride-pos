@@ -4,6 +4,8 @@ A till for small shops. It runs on the shop's own computer and keeps working
 with no internet, no account, and no cloud — your sales stay in one file on that
 machine.
 
+Project site: https://kodezebra.github.io/zedko-pos/
+
 ## What it does
 
 **Sign in** — the till opens on a list of the people who work here: pick your
