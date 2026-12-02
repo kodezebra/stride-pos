@@ -1420,6 +1420,200 @@ pub(super) fn receipt_sample(ui: &mut egui::Ui, state: &State) {
         components::caption(ui, "Printer and paper width arrive with the receipt flow.");
     });
 }
+/// License activation and status card.
+///
+/// Pressing Activate commits the draft key and server address automatically so
+/// pasting a key and clicking Activate works in one step.
+pub(super) fn license_card(ui: &mut egui::Ui, state: &mut State) {
+    let palette = theme::current(ui.ctx());
+    let activated = !state.settings.license.token.is_empty();
+    let server_dirty = state.license_server_draft.trim() != state.settings.license.server_url;
+
+    components::card(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+
+        let (detail, color) = if state.license.error.is_some() {
+            (state.license.detail.clone(), palette.danger)
+        } else if !activated {
+            (state.license.detail.clone(), palette.text_muted)
+        } else if state.license.expiring_soon {
+            (state.license.detail.clone(), palette.warning)
+        } else {
+            (state.license.detail.clone(), palette.success)
+        };
+        ui.label(
+            egui::RichText::new(if state.license.busy {
+                "Contacting the license server…".to_owned()
+            } else {
+                detail
+            })
+            .size(TYPE.small)
+            .color(color),
+        );
+        if let Some(error) = &state.license.error {
+            ui.add_space(SPACING.xs);
+            ui.label(
+                egui::RichText::new(error)
+                    .size(TYPE.small)
+                    .color(palette.danger),
+            );
+        }
+
+        ui.add_space(SPACING.md);
+
+        if !activated {
+            setting_row(
+                ui,
+                "License key",
+                "Paste the key issued for this shop and press Activate.",
+                LICENSE_CONTROL_WIDTH,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACING.sm;
+                        if state.license_show_key {
+                            text_field(
+                                ui,
+                                &mut state.license_key_draft,
+                                "POS-XXX-XXXX-XXXX-XXXX",
+                                220.0,
+                            );
+                        } else {
+                            secret_field(
+                                ui,
+                                &mut state.license_key_draft,
+                                "POS-XXX-XXXX-XXXX-XXXX",
+                                220.0,
+                            );
+                        }
+                        let toggle = if state.license_show_key { "Hide" } else { "Show" };
+                        if actions::quiet_compact(ui, toggle).clicked() {
+                            state.license_show_key = !state.license_show_key;
+                        }
+                    });
+                },
+            );
+            ui.add_space(SPACING.md);
+            let can_activate = !state.license.busy && !state.license_key_draft.trim().is_empty();
+            ui.add_enabled_ui(can_activate, |ui| {
+                if actions::primary(ui, "Activate").clicked() {
+                    state.license_activate_requested = true;
+                }
+            });
+        } else {
+            let key = &state.settings.license.license_key;
+            if !key.is_empty() {
+                let hint = if key.len() > 4 {
+                    format!("••••-{}", &key[key.len() - 4..])
+                } else {
+                    "••••".to_owned()
+                };
+                components::caption(ui, &format!("Key on file: {hint}"));
+                ui.add_space(SPACING.sm);
+            }
+
+            ui.add_enabled_ui(!state.license.busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACING.sm;
+                    if actions::quiet(ui, "Check status").clicked() {
+                        state.license_refresh_requested = true;
+                    }
+                    if state.license_confirm_deactivate {
+                        if actions::primary(ui, "Confirm deactivate").clicked() {
+                            state.license_confirm_deactivate = false;
+                            state.license_deactivate_requested = true;
+                        }
+                        if actions::quiet(ui, "Cancel").clicked() {
+                            state.license_confirm_deactivate = false;
+                        }
+                    } else if actions::quiet(ui, "Deactivate this till").clicked() {
+                        state.license_confirm_deactivate = true;
+                    }
+                });
+            });
+        }
+
+        ui.add_space(SPACING.md);
+        components::divider(ui);
+        let adv_label = if state.license_show_advanced {
+            "Hide advanced"
+        } else {
+            "Advanced & support"
+        };
+        if actions::quiet_compact(ui, adv_label).clicked() {
+            state.license_show_advanced = !state.license_show_advanced;
+        }
+
+        if state.license_show_advanced {
+            ui.add_space(SPACING.sm);
+            setting_row(
+                ui,
+                "Server",
+                "License server address (e.g. http://127.0.0.1:8787).",
+                LICENSE_CONTROL_WIDTH,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SPACING.sm;
+                        text_field(
+                            ui,
+                            &mut state.license_server_draft,
+                            "http://127.0.0.1:8787",
+                            220.0,
+                        );
+                        if server_dirty && actions::quiet_compact(ui, "Save").clicked() {
+                            state.save_license_server();
+                        }
+                    });
+                },
+            );
+
+            ui.add_space(SPACING.sm);
+            components::caption(ui, "Machine ID");
+            ui.add_space(SPACING.xs);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SPACING.sm;
+                let id = if state.settings.license.machine_id.is_empty() {
+                    "Derived on first activation"
+                } else {
+                    &state.settings.license.machine_id
+                };
+                ui.label(egui::RichText::new(id).size(TYPE.small).monospace());
+                if !state.settings.license.machine_id.is_empty()
+                    && actions::quiet_compact(ui, "Copy").clicked()
+                {
+                    ui.ctx()
+                        .copy_text(state.settings.license.machine_id.clone());
+                }
+            });
+
+            if !state.settings.license.deactivate_secret.is_empty() {
+                ui.add_space(SPACING.sm);
+                components::caption(ui, "Release secret");
+                ui.add_space(SPACING.xs);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = SPACING.sm;
+                    let secret = &state.settings.license.deactivate_secret;
+                    let shown = format!("{}…", &secret[..secret.len().min(8)]);
+                    ui.label(egui::RichText::new(shown).size(TYPE.small).monospace());
+                    if actions::quiet_compact(ui, "Copy secret").clicked() {
+                        ui.ctx().copy_text(secret.clone());
+                    }
+                });
+            }
+
+            if activated {
+                ui.add_space(SPACING.sm);
+                ui.add_enabled_ui(!state.license.busy, |ui| {
+                    if actions::quiet_compact(ui, "Forget local license").clicked() {
+                        state.license_forget_requested = true;
+                    }
+                });
+            }
+        }
+    });
+}
+
+pub(super) const LICENSE_CONTROL_WIDTH: f32 = 320.0;
+
 impl Module for Settings {
     fn sidebar(&mut self, ui: &mut egui::Ui, state: &mut State) {
         components::section_title(ui, "Settings");
@@ -1472,6 +1666,7 @@ impl Module for Settings {
             }
             "Money" => money_card(ui, state),
             "Sync" => sync_card(ui, state),
+            "License" => license_card(ui, state),
             _ => {}
         }
     }

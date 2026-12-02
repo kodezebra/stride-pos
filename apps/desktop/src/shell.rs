@@ -54,6 +54,9 @@ pub struct PosShell {
     /// Whether the host firewall is dropping the port the listener is on, and
     /// the privileged step that opens it. Owned here for the same reason.
     firewall: crate::firewall::Service,
+    /// License activation calls. Also process-owned: a request started on the
+    /// License card must finish after the operator navigates away.
+    license: crate::license::Service,
     /// When the automatic backup was last *looked at*. Not when one was last
     /// written: the file name is that record, and a restored database carries
     /// its own.
@@ -65,7 +68,7 @@ impl PosShell {
         // One database, two extra connections: the listener and the worker each
         // open their own so neither can hold up checkout.
         let db_path = state.paths.data.join("pos.db");
-        Self {
+        let mut shell = Self {
             state,
             modules: modules::all(),
             commands: crate::commands::all(Role::Cashier),
@@ -75,8 +78,26 @@ impl PosShell {
             lan: crate::lan::Service::new(db_path.clone()),
             sync: crate::sync::service::Service::new(db_path),
             firewall: crate::firewall::Service::new(),
+            license: crate::license::Service::new(),
             backup_checked: None,
+        };
+
+        // A till that was activated yesterday still checks in when it opens.
+        // Offline is fine: verify() falls back to the token's grace window on
+        // this machine, and a failed check never erases the saved activation.
+        let license = shell.state.settings.license.clone();
+        if !license.token.is_empty()
+            && !license.public_key_pem.is_empty()
+            && !license.machine_id.is_empty()
+        {
+            shell.license.submit(crate::license::Job::Refresh {
+                server: license.server_url,
+                token: license.token,
+                pem: license.public_key_pem,
+                machine_id: license.machine_id,
+            });
         }
+        shell
     }
 
     /// A copy of the database once a day, without being asked.
@@ -201,6 +222,136 @@ impl PosShell {
         self.state.firewall = firewall.snapshot;
         self.state.firewall_busy = firewall.busy;
         self.state.firewall_error = firewall.error;
+
+        // License activation is also one-shot. Both requests carry the machine
+        // id derived from this install's UUID, so a license cannot be moved
+        // from one till to another by copying settings.json.
+        if std::mem::take(&mut self.state.license_activate_requested) {
+            self.state.save_license_server();
+            self.state.license_key_draft = self.state.license_key_draft.trim().to_uppercase();
+            self.state.save_license_key();
+            match crate::db::ensure_device_id(&self.state.store) {
+                Ok(id) => {
+                    let machine = crate::license::machine_id(&id);
+                    self.state.settings.license.machine_id.clone_from(&machine);
+                    self.state.settings_dirty = true;
+                    self.state.license.error = None;
+                    self.license.submit(crate::license::Job::Activate {
+                        server: self.state.settings.license.server_url.clone(),
+                        key: self.state.settings.license.license_key.clone(),
+                        machine_id: machine,
+                    });
+                }
+                Err(error) => {
+                    self.state.license.error =
+                        Some(format!("Could not read this till's identity: {error}"));
+                }
+            }
+        }
+        if std::mem::take(&mut self.state.license_refresh_requested) {
+            let license = self.state.settings.license.clone();
+            if !license.token.is_empty()
+                && !license.public_key_pem.is_empty()
+                && !license.machine_id.is_empty()
+            {
+                self.state.license.error = None;
+                self.license.submit(crate::license::Job::Refresh {
+                    server: license.server_url,
+                    token: license.token,
+                    pem: license.public_key_pem,
+                    machine_id: license.machine_id,
+                });
+            }
+        }
+        if std::mem::take(&mut self.state.license_deactivate_requested) {
+            let license = self.state.settings.license.clone();
+            if license.deactivate_secret.is_empty() {
+                self.state.license.error =
+                    Some("There is no deactivation secret saved for this till.".to_owned());
+            } else {
+                self.state.license.error = None;
+                self.license.submit(crate::license::Job::Deactivate {
+                    server: license.server_url,
+                    machine_id: license.machine_id,
+                    secret: license.deactivate_secret,
+                });
+            }
+        }
+        if std::mem::take(&mut self.state.license_forget_requested) {
+            let license = &mut self.state.settings.license;
+            license.token.clear();
+            license.license_key.clear();
+            license.deactivate_secret.clear();
+            license.public_key_pem.clear();
+            license.last_check_in = 0;
+            self.state.license_key_draft.clear();
+            self.state.license = crate::license::status_from_config(license);
+            self.state.settings_dirty = true;
+        }
+        for done in self.license.poll() {
+            use crate::license::Done;
+            match done {
+                Done::Activated {
+                    token,
+                    secret,
+                    summary,
+                    pem,
+                } => {
+                    self.state.settings.license.token = token;
+                    self.state.settings.license.public_key_pem = pem;
+                    self.state.settings.license.last_check_in = crate::license::now_seconds();
+                    self.state.license =
+                        crate::license::status_from_config(&self.state.settings.license);
+                    if let Some(secret) = secret {
+                        self.state.settings.license.deactivate_secret = secret;
+                    } else {
+                        self.state.license.detail =
+                            format!("Already active on this machine · {summary}");
+                    }
+                    self.state.settings_dirty = true;
+                }
+                Done::Refreshed { token } => {
+                    self.state.settings.license.token = token;
+                    self.state.settings.license.last_check_in = crate::license::now_seconds();
+                    self.state.license =
+                        crate::license::status_from_config(&self.state.settings.license);
+                    self.state.settings_dirty = true;
+                }
+                Done::RefreshSkipped => {
+                    // Offline is a normal state for this till. Recompute from
+                    // the signed token and keep quiet about the missing socket.
+                    let status = crate::license::status_from_config(&self.state.settings.license);
+                    self.state.license.detail = format!("Offline · {}", status.detail);
+                    self.state.license.error = None;
+                }
+                Done::Deactivated => {
+                    let license = &mut self.state.settings.license;
+                    license.token.clear();
+                    license.deactivate_secret.clear();
+                    license.license_key.clear();
+                    license.last_check_in = 0;
+                    self.state.license_key_draft.clear();
+                    self.state.license_confirm_deactivate = false;
+                    self.state.license = crate::license::Status {
+                        detail: "Deactivated. The seat is free and this till no longer keeps the key."
+                            .to_owned(),
+                        error: None,
+                        expiring_soon: false,
+                        busy: false,
+                    };
+                    self.state.settings_dirty = true;
+                }
+                Done::Failed { message } => {
+                    self.state.license.error = Some(message);
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        self.state.license.busy = self.license.busy();
+        if self.state.license.busy {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
+        }
 
         // A file question is answered in the system's window, on its own
         // thread. Look for the answer every frame, and keep frames coming while

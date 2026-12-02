@@ -228,4 +228,27 @@ impl State {
         let open = self.sidebar_open(self.module);
         self.set_sidebar_open(self.module, !open);
     }
+
+    /// Commit the license server address typed in Settings.
+    pub fn save_license_server(&mut self) {
+        let url = self.license_server_draft.trim().to_owned();
+        self.license_server_draft.clone_from(&url);
+        if self.settings.license.server_url != url {
+            self.settings.license.server_url = url;
+            self.settings_dirty = true;
+        }
+    }
+
+    /// Commit the license key typed in Settings. The key is a secret in the
+    /// sense that the server never stores it; on the till it is kept in the
+    /// same local settings file as the pairing tokens, not in a log or a
+    /// screenshot.
+    pub fn save_license_key(&mut self) {
+        let key = self.license_key_draft.trim().to_owned();
+        self.license_key_draft.clone_from(&key);
+        if self.settings.license.license_key != key {
+            self.settings.license.license_key = key;
+            self.settings_dirty = true;
+        }
+    }
 }

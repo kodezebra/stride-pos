@@ -549,6 +549,22 @@ pub struct State {
     /// Set when `settings` changed and needs writing.
     pub settings_dirty: bool,
 
+    /// What the prototype License card shows. The worker itself is owned by the
+    /// shell, like the firewall probe: a Settings screen comes and goes, but a
+    /// request must survive the operator navigating away.
+    pub license: crate::license::Status,
+    /// The server address and key as typed. Saved only when the operator asks,
+    /// so a half-typed key never becomes the one on file.
+    pub license_server_draft: String,
+    pub license_key_draft: String,
+    pub license_activate_requested: bool,
+    pub license_deactivate_requested: bool,
+    pub license_forget_requested: bool,
+    pub license_refresh_requested: bool,
+    pub license_show_key: bool,
+    pub license_show_advanced: bool,
+    pub license_confirm_deactivate: bool,
+
     /// The one currency this till prices in. Stored in the database, not in
     /// `settings.json`: it belongs with the amounts it names.
     pub currency: Currency,
@@ -619,6 +635,11 @@ impl State {
         let scanner_token_created = settings.scanner.ensure_token();
         let sync_token_created = settings.sync.ensure_token();
         let sync_name_draft = settings.sync.device_name.trim().to_owned();
+        let license_server_draft = settings.license.server_url.clone();
+        let license_key_draft = settings.license.license_key.clone();
+        // Offline first: the saved token is checked locally at startup, with
+        // no network. A refresh is attempted later, quietly, in the shell.
+        let license_status = crate::license::status_from_config(&settings.license);
         let sync_peers = crate::db::sync_peers(&store).unwrap_or_default();
         let products = crate::db::products(&store);
         let archived = crate::db::archived_products(&store);
@@ -735,6 +756,16 @@ impl State {
             brand_accent,
             theme_dirty,
             settings_dirty: scanner_token_created || sync_token_created,
+            license: license_status,
+            license_server_draft,
+            license_key_draft,
+            license_activate_requested: false,
+            license_deactivate_requested: false,
+            license_forget_requested: false,
+            license_refresh_requested: false,
+            license_show_key: false,
+            license_show_advanced: false,
+            license_confirm_deactivate: false,
             currency,
             needs_currency,
             currency_picker: false,
@@ -821,6 +852,7 @@ pub const SETTINGS_SECTIONS: &[&str] = &[
     "Money",
     "Staff",
     "Sync",
+    "License",
 ];
 
 #[cfg(test)]

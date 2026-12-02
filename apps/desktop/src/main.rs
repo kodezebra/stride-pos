@@ -35,6 +35,7 @@ mod export;
 mod firewall;
 mod import;
 mod lan;
+mod license;
 mod modules;
 mod picker;
 mod prefs;
