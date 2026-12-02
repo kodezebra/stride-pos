@@ -27,7 +27,9 @@ pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8787";
 
 /// The window during which a till that cannot reach the server still accepts
 /// its last token. The server refreshes inside the same window on `/v1/verify`.
-pub const GRACE_SECONDS: i64 = 45 * 24 * 60 * 60;
+/// One week: long enough for a bad connection, short enough that an expired
+/// license has to be renewed promptly.
+pub const GRACE_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 const ISSUER: &str = "zedko-license";
 const AUDIENCE: &str = "pos";
@@ -56,6 +58,10 @@ pub struct LicenseConfig {
     /// Unix time of the last successful online check-in. Informational only:
     /// validity always comes from the signed token, never this writable field.
     pub last_check_in: i64,
+    /// Set when the server definitively refused this activation as revoked.
+    /// Persisted so a till that learns about a revocation keeps saying so after
+    /// a restart, instead of falling back to the cached token's "Active".
+    pub revoked_at: i64,
 }
 
 impl Default for LicenseConfig {
@@ -68,6 +74,7 @@ impl Default for LicenseConfig {
             deactivate_secret: String::new(),
             public_key_pem: String::new(),
             last_check_in: 0,
+            revoked_at: 0,
         }
     }
 }
@@ -79,6 +86,7 @@ pub struct Status {
     pub busy: bool,
     pub expiring_soon: bool,
     pub error: Option<String>,
+    pub revoked: bool,
 }
 
 /// The claims the server signs. `aud` is a string in this API, not an array.
@@ -168,10 +176,10 @@ pub fn base_url(server: &str) -> Result<String, String> {
     if authority.is_empty() || authority.contains(['@', '?', '#', ' ']) {
         return Err("The license server address is not a valid host.".to_owned());
     }
-    if let Some((host, port)) = authority.rsplit_once(':') {
-        if host.is_empty() || port.parse::<u16>().is_err() {
-            return Err("The license server port is not a number.".to_owned());
-        }
+    if let Some((host, port)) = authority.rsplit_once(':')
+        && (host.is_empty() || port.parse::<u16>().is_err())
+    {
+        return Err("The license server port is not a number.".to_owned());
     }
     Ok(trimmed.to_owned())
 }
@@ -182,28 +190,55 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-fn send(base: &str, path: &str, body: Vec<u8>) -> Result<serde_json::Value, String> {
+/// A server answer that must change the till's mind, against a failure that may
+/// resolve later. Only the former may end the offline grace window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApiError {
+    Revoked,
+    Transient(String),
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Revoked => formatter.write_str("This activation is no longer valid."),
+            Self::Transient(message) => formatter.write_str(message),
+        }
+    }
+}
+
+/** Read the worker's `error.code` so a revocation is never mistaken for an outage. */
+fn api_error(status: u16, body: &str) -> ApiError {
+    let json = serde_json::from_str::<serde_json::Value>(body).unwrap_or_default();
+    let code = json["error"]["code"].as_str().unwrap_or_default();
+    let message = json["error"]["message"].as_str().unwrap_or_default();
+    if code == "revoked" {
+        return ApiError::Revoked;
+    }
+    ApiError::Transient(if message.is_empty() {
+        format!("The license server answered {status}.")
+    } else {
+        message.to_owned()
+    })
+}
+
+fn send(base: &str, path: &str, body: Vec<u8>) -> Result<serde_json::Value, ApiError> {
     let url = format!("{base}{path}");
     match agent()
         .post(&url)
         .set("Content-Type", "application/json")
         .send_bytes(&body)
     {
-        Ok(response) => serde_json::from_reader(response.into_reader())
-            .map_err(|error| format!("The license server sent unreadable JSON: {error}")),
+        Ok(response) => serde_json::from_reader(response.into_reader()).map_err(|error| {
+            ApiError::Transient(format!("The license server sent unreadable JSON: {error}"))
+        }),
         Err(ureq::Error::Status(status, response)) => {
             let body = response.into_string().unwrap_or_default();
-            let message = serde_json::from_str::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|json| json["error"]["message"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            if message.is_empty() {
-                Err(format!("The license server answered {status}."))
-            } else {
-                Err(message)
-            }
+            Err(api_error(status, &body))
         }
-        Err(error) => Err(format!("Could not reach the license server: {error}")),
+        Err(error) => Err(ApiError::Transient(format!(
+            "Could not reach the license server: {error}"
+        ))),
     }
 }
 
@@ -218,7 +253,9 @@ fn get(base: &str, path: &str) -> Result<Vec<u8>, String> {
                 .map_err(|error| format!("Could not read response from license server: {error}"))?;
             Ok(buf)
         }
-        Err(ureq::Error::Status(status, _)) => Err(format!("The license server answered {status}.")),
+        Err(ureq::Error::Status(status, _)) => {
+            Err(format!("The license server answered {status}."))
+        }
         Err(error) => Err(format!("Could not reach the license server: {error}")),
     }
 }
@@ -264,12 +301,23 @@ pub fn key_is_pinned(pem: &str) -> bool {
 /// Recheck the saved activation with no network at all, so an offline till
 /// knows its own state from the signed token rather than a stale UI message.
 pub fn status_from_config(config: &LicenseConfig) -> Status {
+    if config.revoked_at > 0 {
+        return Status {
+            detail: "Revoked by the license server. Activate again if the shop has a new key."
+                .to_owned(),
+            error: None,
+            expiring_soon: false,
+            busy: false,
+            revoked: true,
+        };
+    }
     if config.token.is_empty() {
         return Status {
             detail: "Not activated. Paste a license key and press Activate.".to_owned(),
             error: None,
             expiring_soon: false,
             busy: false,
+            revoked: false,
         };
     }
     // The stored PEM is never trusted for verification: only the key compiled
@@ -300,6 +348,7 @@ pub fn status_from_config(config: &LicenseConfig) -> Status {
                 error: None,
                 expiring_soon,
                 busy: false,
+                revoked: false,
             }
         }
         Err(error) => Status {
@@ -307,8 +356,19 @@ pub fn status_from_config(config: &LicenseConfig) -> Status {
             error: Some(error),
             expiring_soon: false,
             busy: false,
+            revoked: false,
         },
     }
+}
+
+/// Apply a revocation the server confirmed. The token is what makes the till
+/// say "Active", so it must go; the key stays so a reinstated license can be
+/// activated again without retyping it.
+pub fn mark_revoked(config: &mut LicenseConfig) {
+    config.revoked_at = now_seconds();
+    config.token.clear();
+    config.deactivate_secret.clear();
+    config.last_check_in = 0;
 }
 
 fn unix_date(seconds: i64) -> String {
@@ -333,22 +393,47 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// Check the signature and the claims a local token carries.
-///
-/// This is offline: it neither asks the server nor writes anything. Revocation
-/// still needs `/v1/verify`; the grace window is what bridges an offline shop.
-pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String> {
+/// Why a saved token cannot be used, with the two time-based cases kept apart
+/// so the till can tell "renew" from "re-activate" without reading error text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VerifyError {
+    Malformed(String),
+    Expired,
+    LicenseExpired,
+}
+
+impl From<String> for VerifyError {
+    fn from(message: String) -> Self {
+        Self::Malformed(message)
+    }
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed(message) => formatter.write_str(message),
+            Self::Expired => formatter.write_str("The activation token has expired."),
+            Self::LicenseExpired => {
+                formatter.write_str("This license has reached its expiry date.")
+            }
+        }
+    }
+}
+
+fn verify_inner(token: &str, pem: &str, machine_id: &str) -> Result<Claims, VerifyError> {
     let mut parts = token.split('.');
     let (header, payload, signature) =
         match (parts.next(), parts.next(), parts.next(), parts.next()) {
             (Some(header), Some(payload), Some(signature), None) => (header, payload, signature),
-            _ => return Err("The activation token is not a JWT.".to_owned()),
+            _ => return Err("The activation token is not a JWT.".to_owned().into()),
         };
 
     let header_json: serde_json::Value = serde_json::from_slice(&b64decode(header)?)
         .map_err(|error| format!("The token header is unreadable: {error}"))?;
     if header_json["alg"] != "EdDSA" {
-        return Err("The activation token uses an unsupported signature.".to_owned());
+        return Err("The activation token uses an unsupported signature."
+            .to_owned()
+            .into());
     }
 
     let signature = b64decode(signature)?;
@@ -357,24 +442,62 @@ pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String
     let signed = format!("{header}.{payload}");
     public_key(pem)?
         .verify(signed.as_bytes(), &signature)
-        .map_err(|_| "The activation token has a bad signature.".to_owned())?;
+        .map_err(|_| {
+            VerifyError::Malformed("The activation token has a bad signature.".to_owned())
+        })?;
 
     let claims: Claims = serde_json::from_slice(&b64decode(payload)?)
         .map_err(|error| format!("The token claims are unreadable: {error}"))?;
     let now = now_seconds();
     if claims.iss != ISSUER || claims.aud != AUDIENCE {
-        return Err("The activation token is for another app.".to_owned());
+        return Err("The activation token is for another app.".to_owned().into());
     }
     if !machine_id.is_empty() && claims.mid != machine_id {
-        return Err("The activation token belongs to another machine.".to_owned());
+        return Err("The activation token belongs to another machine."
+            .to_owned()
+            .into());
     }
     if claims.iat > now + 60 || claims.exp + GRACE_SECONDS <= now {
-        return Err("The activation token has expired.".to_owned());
+        return Err(VerifyError::Expired);
     }
     if claims.lexp.is_some_and(|expires| expires <= now) {
-        return Err("This license has reached its expiry date.".to_owned());
+        return Err(VerifyError::LicenseExpired);
     }
     Ok(claims)
+}
+
+/// Check the signature and the claims a local token carries.
+///
+/// This is offline: it neither asks the server nor writes anything. Revocation
+/// still needs `/v1/verify`; the grace window is what bridges an offline shop.
+pub fn verify(token: &str, pem: &str, machine_id: &str) -> Result<Claims, String> {
+    verify_inner(token, pem, machine_id).map_err(|error| error.to_string())
+}
+
+/// Whether this till must stop working: a confirmed revocation, a license whose
+/// paid period ended, or a token too old for the offline grace window. A shop
+/// that has never been told about a revocation keeps its grace, by design.
+pub fn license_locked(config: &LicenseConfig) -> bool {
+    lock_reason(config).is_some()
+}
+
+/// The one-line reason for the lock screen.
+pub fn lock_reason(config: &LicenseConfig) -> Option<&'static str> {
+    if config.revoked_at > 0 {
+        return Some("This license was revoked by the license server.");
+    }
+    if config.token.is_empty() {
+        return None;
+    }
+    match verify_inner(&config.token, PINNED_PUBLIC_KEY_PEM, &config.machine_id) {
+        Err(VerifyError::Expired) => Some(
+            "The offline grace window has ended. Connect to the license server and check status.",
+        ),
+        Err(VerifyError::LicenseExpired) => {
+            Some("This license has expired. Renew it and activate a new key.")
+        }
+        _ => None,
+    }
 }
 
 /// Exchange a key for a token, checking the signature before accepting it.
@@ -403,7 +526,8 @@ pub fn activate(
         "machine_id": machine_id,
         "device_label": label,
     });
-    let json = send(&base, "/v1/activate", body.to_string().into_bytes())?;
+    let json = send(&base, "/v1/activate", body.to_string().into_bytes())
+        .map_err(|error| error.to_string())?;
     let token = json["token"]
         .as_str()
         .ok_or_else(|| "The server did not return a token.".to_owned())?
@@ -421,26 +545,31 @@ pub fn deactivate(server: &str, machine_id: &str, secret: &str) -> Result<(), St
         "machine_id": machine_id,
         "deactivate_secret": secret,
     });
-    send(&base, "/v1/deactivate", body.to_string().into_bytes())?;
+    send(&base, "/v1/deactivate", body.to_string().into_bytes())
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
 /// Online refresh. The server accepts a token inside the grace window and
 /// sends a fresh one; the till verifies that signature before storing it.
+/// A confirmed revocation is distinct from an outage: only the former ends
+/// the offline grace window.
 pub fn refresh(
     server: &str,
     token: &str,
     _pem: &str,
     machine_id: &str,
-) -> Result<(String, String), String> {
-    let base = base_url(server)?;
+) -> Result<(String, String), ApiError> {
+    let base = base_url(server).map_err(ApiError::Transient)?;
     let body = serde_json::json!({ "token": token });
     let json = send(&base, "/v1/verify", body.to_string().into_bytes())?;
     let token = json["token"]
         .as_str()
-        .ok_or_else(|| "The server did not return a refreshed token.".to_owned())?
+        .ok_or_else(|| {
+            ApiError::Transient("The server did not return a refreshed token.".to_owned())
+        })?
         .to_owned();
-    let claims = verify(&token, PINNED_PUBLIC_KEY_PEM, machine_id)?;
+    let claims = verify(&token, PINNED_PUBLIC_KEY_PEM, machine_id).map_err(ApiError::Transient)?;
     Ok((token, claims.describe()))
 }
 
@@ -479,6 +608,9 @@ pub enum Done {
     /// decides validity, and the card must not cry wolf just because a till is
     /// offline by design.
     RefreshSkipped,
+    /// The server confirmed the license was revoked. Unlike an outage this is
+    /// final: the saved token must not keep the till looking active.
+    Revoked,
     Deactivated,
     Failed {
         message: String,
@@ -531,7 +663,8 @@ impl Service {
                     machine_id,
                 } => match refresh(&server, &token, &pem, &machine_id) {
                     Ok((token, _summary)) => Done::Refreshed { token },
-                    Err(_) => Done::RefreshSkipped,
+                    Err(ApiError::Revoked) => Done::Revoked,
+                    Err(ApiError::Transient(_)) => Done::RefreshSkipped,
                 },
                 Job::Deactivate {
                     server,
@@ -724,6 +857,58 @@ mod tests {
     }
 
     #[test]
+    fn expiry_and_a_finished_grace_lock_the_till_for_different_reasons() {
+        let (signing, pem) = keypair();
+        let mid = machine_id("install-a");
+        let now = now_seconds();
+
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA","typ":"JWT"}"#);
+        let claims = serde_json::json!({
+            "mid": mid, "aid": "activation-id", "tier": "standard", "seats": 2,
+            "lexp": now - 10, "iss": ISSUER, "aud": AUDIENCE,
+            "sub": "license-hash", "iat": now - 60, "exp": now + 3600,
+        });
+        let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+        let signed = format!("{header}.{payload}");
+        let signature = URL_SAFE_NO_PAD.encode(signing.sign(signed.as_bytes()).to_bytes());
+        let expired_license = format!("{signed}.{signature}");
+        assert_eq!(
+            verify_inner(&expired_license, &pem, &mid).unwrap_err(),
+            VerifyError::LicenseExpired
+        );
+
+        let stale_token = token(&signing, &mid, now - GRACE_SECONDS - 60);
+        assert_eq!(
+            verify_inner(&stale_token, &pem, &mid).unwrap_err(),
+            VerifyError::Expired
+        );
+
+        // A token inside grace is still usable: the till must not lock on an
+        // ordinary offline day.
+        let inside_grace = token(&signing, &mid, now - 60);
+        assert!(verify_inner(&inside_grace, &pem, &mid).is_ok());
+    }
+
+    #[test]
+    fn a_confirmed_revocation_locks_the_till() {
+        let mut config = LicenseConfig::default();
+        assert!(!license_locked(&config));
+        mark_revoked(&mut config);
+        assert!(license_locked(&config));
+        assert_eq!(
+            lock_reason(&config),
+            Some("This license was revoked by the license server.")
+        );
+        // A token signed by another key is not proof of a revocation.
+        let (signing, _) = keypair();
+        let mid = machine_id("install-a");
+        config.revoked_at = 0;
+        config.token = token(&signing, &mid, now_seconds() + 3600);
+        config.machine_id = mid;
+        assert!(!license_locked(&config));
+    }
+
+    #[test]
     fn both_http_and_https_addresses_are_accepted() {
         assert_eq!(base_url(DEFAULT_SERVER).unwrap(), "http://127.0.0.1:8787");
         assert_eq!(
@@ -736,5 +921,49 @@ mod tests {
         );
         assert!(base_url("localhost:8787").is_err());
         assert!(base_url("http://").is_err());
+    }
+
+    #[test]
+    fn only_a_confirmed_revocation_ends_the_grace_window() {
+        let revoked = r#"{"ok":false,"error":{"code":"revoked","message":"This activation is no longer valid."}}"#;
+        assert_eq!(api_error(403, revoked), ApiError::Revoked);
+        // A different refusal, a broken server, and unreadable JSON are all
+        // transient: an offline till keeps its saved token.
+        assert!(matches!(
+            api_error(401, r#"{"error":{"code":"invalid_token"}}"#),
+            ApiError::Transient(_)
+        ));
+        assert!(matches!(api_error(500, "nope"), ApiError::Transient(_)));
+        assert!(matches!(api_error(403, "not json"), ApiError::Transient(_)));
+    }
+
+    #[test]
+    fn a_revoked_license_stays_revoked_after_a_restart() {
+        let (signing, pem) = keypair();
+        let mid = machine_id("install-a");
+        let mut config = LicenseConfig {
+            token: token(&signing, &mid, now_seconds() + 3600),
+            machine_id: mid,
+            public_key_pem: pem,
+            license_key: "POS-STD-7K9A-4B2E-8911".to_owned(),
+            deactivate_secret: "a-one-time-secret".to_owned(),
+            last_check_in: now_seconds(),
+            ..Default::default()
+        };
+        assert!(!status_from_config(&config).revoked);
+
+        mark_revoked(&mut config);
+        assert!(config.revoked_at > 0);
+        assert!(config.token.is_empty());
+        assert!(config.deactivate_secret.is_empty());
+        // The key survives so a reinstated license needs no retyping.
+        assert_eq!(config.license_key, "POS-STD-7K9A-4B2E-8911");
+
+        let status = status_from_config(&config);
+        assert!(status.revoked);
+        assert!(status.detail.contains("Revoked"));
+        // A fresh activation clears the flag; the old message cannot linger.
+        config.revoked_at = 0;
+        assert!(!status_from_config(&config).revoked);
     }
 }
