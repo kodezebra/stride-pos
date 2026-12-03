@@ -565,7 +565,7 @@ fn brand_lockup(ui: &mut egui::Ui, logo: &egui::TextureHandle) {
         ui.add_space(SPACING.sm);
         ui.vertical(|ui| {
             ui.label(components::semibold(crate::APP_NAME).size(TYPE.heading));
-            components::caption(ui, "A till for small shops");
+            components::caption(ui, "Know where your money went today.");
         });
     });
 }
