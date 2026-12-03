@@ -6,83 +6,21 @@
 //! without touching the page geometry, and a page-margin fix cannot change what
 //! the slip says.
 //!
-//! A4 is the first paper size. Thermal 80 mm and an operating-system print
-//! dialog are deliberately not here yet.
+//! A4 is the first paper size. Thermal 80 mm and 58 mm come later, from the
+//! same rows.
 
 use std::io;
 use std::path::Path;
 
 use money::Currency;
-use printing::{Align, Color, Document, MM_TO_PT, Page, Rect, Text};
+use printing::{Align, Color, Document, Page, Rect};
 
 use crate::db::SaleDetail;
+use crate::print::layout::{
+    BODY_BOTTOM, CENTRE, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH,
+    draw_table_header, draw_wrapped_pair, pair_lines, safe_file_name,
+};
 use crate::receipt::{Paper, Row};
-
-const LEFT: f64 = 15.0;
-const RIGHT: f64 = 195.0;
-const WIDTH: f64 = RIGHT - LEFT;
-const CENTRE: f64 = (LEFT + RIGHT) / 2.0;
-const PAD: f64 = 4.0;
-const TEXT_LEFT: f64 = LEFT + PAD;
-const TEXT_RIGHT: f64 = RIGHT - PAD;
-const BODY_BOTTOM: f64 = 256.0;
-
-const INK: Color = Color::hex(0x0f_17_2a);
-const MUTED: Color = Color::hex(0x64_70_80);
-const LINE: Color = Color::hex(0xd8_de_e7);
-const WASH: Color = Color::hex(0xf3_f6_f9);
-
-/// One text style. Styles are values so a page can mix a quiet reference
-/// number and a loud total without either renderer guessing at the other's
-/// typography.
-struct Style {
-    size: f64,
-    bold: bool,
-    color: Color,
-}
-
-impl Style {
-    fn put(&self, page: &mut Page, x_mm: f64, y_mm: f64, align: Align, text: &str) {
-        page.push(Text {
-            x_mm,
-            y_mm,
-            size_pt: self.size,
-            bold: self.bold,
-            align,
-            text: text.to_owned(),
-            color: self.color,
-        });
-    }
-
-    fn width(&self, text: &str) -> f64 {
-        printing::text_width(text, self.size, self.bold) / MM_TO_PT
-    }
-
-    fn wrap(&self, text: &str, max_mm: f64) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut current = String::new();
-        for word in text.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_owned()
-            } else {
-                format!("{current} {word}")
-            };
-            if current.is_empty() || self.width(&candidate) <= max_mm {
-                current = candidate;
-            } else {
-                lines.push(std::mem::take(&mut current));
-                current = word.to_owned();
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-        if lines.is_empty() {
-            lines.push(String::new());
-        }
-        lines
-    }
-}
 
 /// Lay one sale out on A4 and return the PDF bytes.
 ///
@@ -158,7 +96,14 @@ pub fn sale_pdf(
         }
         i = 1;
     }
-    small.put(&mut pages[0], CENTRE, y + 1.0, Align::Center, "RECEIPT");
+    // A sale that charges tax, or one sent on credit, is the customer's proof
+    // of a debt as well as a receipt: call it what the customer will file it as.
+    let label = if detail.is_on_credit || detail.tax_minor > 0 {
+        "TAX INVOICE"
+    } else {
+        "RECEIPT"
+    };
+    small.put(&mut pages[0], CENTRE, y + 1.0, Align::Center, label);
     y += 7.0;
     while i < body.len() {
         match &body[i] {
@@ -183,6 +128,11 @@ pub fn sale_pdf(
         i += 1;
     }
     let meta = &body[meta_start..i];
+    let bill_to = detail
+        .customer_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
     if !meta.is_empty() {
         let row_step = 5.2;
         let panel_top = y - 3.5;
@@ -191,9 +141,16 @@ pub fn sale_pdf(
         for (index, row) in meta.iter().enumerate() {
             if let Row::Pair { label, value, .. } = row {
                 let row_y = panel_top + 5.2 + index as f64 * row_step;
-                small.put(&mut pages[0], TEXT_LEFT, row_y, Align::Left, label);
-                if !value.is_empty() {
-                    body_style.put(&mut pages[0], TEXT_RIGHT, row_y, Align::Right, value);
+                // A named buyer is the one on the invoice, not just a name in
+                // a list of metadata: give it the label a customer looks for.
+                if bill_to == Some(label.as_str()) && value.is_empty() {
+                    small.put(&mut pages[0], TEXT_LEFT, row_y, Align::Left, "Bill to");
+                    body_style.put(&mut pages[0], TEXT_RIGHT, row_y, Align::Right, label);
+                } else {
+                    small.put(&mut pages[0], TEXT_LEFT, row_y, Align::Left, label);
+                    if !value.is_empty() {
+                        body_style.put(&mut pages[0], TEXT_RIGHT, row_y, Align::Right, value);
+                    }
                 }
             }
         }
@@ -208,12 +165,28 @@ pub fn sale_pdf(
     if y + 14.0 > BODY_BOTTOM {
         y = new_page(&mut pages, detail, accent);
     }
-    y = draw_table_header(pages.last_mut().unwrap(), y, &section);
+    y = draw_table_header(
+        pages.last_mut().unwrap(),
+        y,
+        &section,
+        &[
+            ("ITEM", Align::Left, TEXT_LEFT),
+            ("AMOUNT", Align::Right, TEXT_RIGHT),
+        ],
+    );
     while i < body.len() && !matches!(body[i], Row::Divider) {
         let row_height = row_box_height(&body[i], &body_style, &small);
         if y + row_height > BODY_BOTTOM {
             y = new_page(&mut pages, detail, accent);
-            y = draw_table_header(pages.last_mut().unwrap(), y, &section);
+            y = draw_table_header(
+                pages.last_mut().unwrap(),
+                y,
+                &section,
+                &[
+                    ("ITEM", Align::Left, TEXT_LEFT),
+                    ("AMOUNT", Align::Right, TEXT_RIGHT),
+                ],
+            );
         }
         draw_table_row(pages.last_mut().unwrap(), &body[i], y, &body_style, &small);
         y += row_height;
@@ -418,20 +391,6 @@ fn new_page(pages: &mut Vec<Page>, detail: &SaleDetail, accent: Color) -> f64 {
     38.0
 }
 
-fn draw_table_header(page: &mut Page, y: f64, heading: &Style) -> f64 {
-    let header_h = 7.0;
-    page.rect_filled(LEFT, y, WIDTH, header_h, WASH);
-    heading.put(page, TEXT_LEFT, y + 4.6, Align::Left, "ITEM");
-    heading.put(page, TEXT_RIGHT, y + 4.6, Align::Right, "AMOUNT");
-    page.rule_colored(LEFT, y + header_h, RIGHT, y + header_h, LINE);
-    y + header_h
-}
-
-fn pair_lines(label: &str, value: &str, style: &Style) -> Vec<String> {
-    let max_w = (TEXT_RIGHT - TEXT_LEFT - style.width(value) - 4.0).max(20.0);
-    style.wrap(label, max_w)
-}
-
 fn row_box_height(row: &Row, style: &Style, muted: &Style) -> f64 {
     let lines = match row {
         Row::Pair { label, value, .. } => pair_lines(label, value, style).len(),
@@ -463,41 +422,19 @@ fn draw_table_row(page: &mut Page, row: &Row, y: f64, style: &Style, muted: &Sty
     }
 }
 
-fn draw_wrapped_pair(page: &mut Page, lines: &[String], value: &str, y: f64, style: &Style) {
-    for (idx, line) in lines.iter().enumerate() {
-        style.put(page, TEXT_LEFT, y + idx as f64 * 4.8, Align::Left, line);
-    }
-    if !value.is_empty() {
-        style.put(page, TEXT_RIGHT, y, Align::Right, value);
-    }
-}
-
-/// A filename a shop can find again: the printed receipt number, with anything
-/// a filesystem might object to replaced.
+/// A filename a shop can find again: the printed receipt number.
 pub fn file_name(detail: &SaleDetail) -> String {
     let printed = detail
         .receipt_no
         .clone()
         .unwrap_or_else(|| format!("#{}", detail.id));
-    let safe: String = printed
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("receipt-{safe}.pdf")
+    safe_file_name("receipt-", &printed)
 }
 
 /// Write the PDF to the system temporary directory so it can be previewed
 /// without choosing a save location first.
 pub fn write_preview(detail: &SaleDetail, pdf: &[u8]) -> io::Result<std::path::PathBuf> {
-    let path = std::env::temp_dir().join(file_name(detail));
-    std::fs::write(&path, pdf)?;
-    Ok(path)
+    crate::print::write_pdf(&file_name(detail), pdf)
 }
 
 /// Write the PDF to the system temporary directory and open it in the
@@ -650,6 +587,26 @@ mod tests {
         assert!(text.contains("Paid by MTN MoMo"), "{text}");
         assert!(text.contains("TXN-4471"), "{text}");
         assert!(text.contains("PAYMENT"), "{text}");
+    }
+
+    #[test]
+    fn a_taxed_sale_is_labelled_a_tax_invoice() {
+        let mut detail = sale();
+        detail.tax_minor = 1_340;
+        let text = content(&sale_pdf(&detail, &paper(), Currency::UGX, false, ACCENT));
+        assert!(text.contains("TAX INVOICE"), "{text}");
+        assert!(!text.contains("(RECEIPT)"), "{text}");
+    }
+
+    #[test]
+    fn a_credit_sale_names_the_buyer_on_the_invoice() {
+        let mut detail = sale();
+        detail.is_on_credit = true;
+        detail.customer_name = Some("Nakawa School".to_owned());
+        let text = content(&sale_pdf(&detail, &paper(), Currency::UGX, true, ACCENT));
+        assert!(text.contains("Bill to"), "{text}");
+        assert!(text.contains("Nakawa School"), "{text}");
+        assert!(text.contains("TAX INVOICE"), "{text}");
     }
 
     /// Write a real sale to a file for `pdfinfo` / `pdftoppm`; no printer needed.

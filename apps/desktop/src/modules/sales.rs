@@ -6,6 +6,68 @@
 
 use super::*;
 use crate::db::SalesMethodFilter;
+use crate::print::report::{Column, Report};
+use printing::Align;
+
+/// The transactions the list is showing, as an A4 report.
+///
+/// It reads the same window, scope and lookup as the list, with the same hundred
+/// rows and the same total, so the paper cannot claim a figure the screen did
+/// not show. The amount is the money actually taken, rounding included.
+fn sales_report(state: &State) -> Report {
+    let scope = state.report_scope();
+    let user = scope.user().map(str::to_owned);
+    let (sales, total) = crate::db::search_sales(
+        &state.store,
+        state.range,
+        100,
+        user.as_deref(),
+        &state.sales_lookup,
+    );
+
+    let mut report = Report::new("Transactions")
+        .context(format!(
+            "{} · {}",
+            state::range_caption(state.range),
+            lookup_window_caption(state)
+        ))
+        .meta(
+            "Cashier",
+            if scope.is_shop() {
+                "All cashiers".to_owned()
+            } else {
+                user.unwrap_or_else(|| "-".to_owned())
+            },
+        )
+        .meta("Shown", format!("{} of {total}", sales.len()))
+        .columns(vec![
+            Column::new("RECEIPT", Align::Left, 2.0),
+            Column::new("WHEN", Align::Left, 2.0),
+            Column::new("CASHIER", Align::Left, 2.0),
+            Column::new("AMOUNT", Align::Right, 2.0),
+        ])
+        .note("Amounts include the rounding actually taken.");
+
+    let mut sum_minor = 0_i64;
+    for sale in sales {
+        sum_minor += sale.paid_minor;
+        let number = sale
+            .receipt_no
+            .clone()
+            .unwrap_or_else(|| format!("#{}", sale.id));
+        report = report.row(&[
+            &number,
+            &sale.created_at,
+            sale.cashier.as_deref().unwrap_or("-"),
+            &crate::receipt::amount(sale.paid_minor, state.currency),
+        ]);
+    }
+    report.total(
+        "Total shown",
+        crate::receipt::amount(sum_minor, state.currency),
+    )
+}
+
 ///
 /// The receipt behind a list row. Every figure on it is what was recorded at
 /// the time — `unit × qty` as charged, the rounding the customer actually
@@ -23,7 +85,7 @@ pub fn sale_detail_modal(ctx: &egui::Context, state: &mut State) {
     // installed theme, so paper and screen agree without a second setting to
     // keep in step.
     let accent = ui_kit::theme::current(ctx).accent;
-    let pdf = crate::a4::sale_pdf(
+    let pdf = crate::print::receipt::sale_pdf(
         detail,
         &paper,
         currency,
@@ -53,11 +115,24 @@ pub fn sale_detail_modal(ctx: &egui::Context, state: &mut State) {
             if actions::secondary(ui, "Close").clicked() {
                 close = true;
             }
+            if actions::secondary(ui, "Print A4")
+                .on_hover_text("Send this A4 receipt to the printer, or open it in the PDF viewer")
+                .clicked()
+            {
+                next_notice = Some(
+                    match crate::print::write_pdf(&crate::print::receipt::file_name(detail), &pdf)
+                        .and_then(|path| crate::print::dispatch::print_pdf(&path))
+                    {
+                        Ok(route) => route.message(),
+                        Err(error) => format!("Could not print the receipt: {error}"),
+                    },
+                );
+            }
             if actions::secondary(ui, "Open PDF")
                 .on_hover_text("Open this receipt in the computer's PDF viewer")
                 .clicked()
             {
-                next_notice = Some(match crate::a4::preview_pdf(detail, &pdf) {
+                next_notice = Some(match crate::print::receipt::preview_pdf(detail, &pdf) {
                     Ok(_) => "Opened in PDF viewer.".to_owned(),
                     Err(error) => format!("Could not open the PDF: {error}"),
                 });
@@ -404,6 +479,7 @@ impl Module for Sales {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, state: &mut State) {
         let mut export = false;
+        let mut print = false;
         // The same bar every list uses: Ctrl+F reaches the field, Escape clears
         // it, and the title gave way to the question the operator is asking.
         action_bar(
@@ -416,6 +492,12 @@ impl Module for Sales {
             |ui| {
                 // Text, not an icon: "Export" is a page action, and a page action
                 // says what it does. The columns it writes belong in the tooltip.
+                if actions::toolbar_compact(ui, "Print A4")
+                    .on_hover_text("Print the transactions shown as an A4 report")
+                    .clicked()
+                {
+                    print = true;
+                }
                 if actions::toolbar_compact(ui, "Export")
                     .on_hover_text(
                         "Export the transactions shown, as sale_id, receipt, when, cashier, total, rounding, paid, method",
@@ -428,6 +510,23 @@ impl Module for Sales {
         );
         if export {
             state.start_export(ExportKind::Sales);
+        }
+        if print {
+            let report = sales_report(state);
+            let accent = ui_kit::theme::current(ui.ctx()).accent;
+            let pdf = crate::print::report::report_pdf(
+                &report,
+                printing::Color::new(accent.r, accent.g, accent.b),
+            );
+            let name = crate::print::report::file_name(&report.title);
+            state.file_notice = Some(
+                match crate::print::write_pdf(&name, &pdf)
+                    .and_then(|path| crate::print::dispatch::print_pdf(&path))
+                {
+                    Ok(route) => route.message(),
+                    Err(error) => format!("Could not print the report: {error}"),
+                },
+            );
         }
     }
 

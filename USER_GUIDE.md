@@ -42,7 +42,8 @@ one file on that machine.
 **What it does not do yet**
 
 - Payments are **cash only** — no mobile money, no cards
-- Receipts can be copied as text or saved as an A4 PDF file; there is no direct print dialog yet
+- Receipts can be previewed or printed on A4 from Transactions; the transactions
+  list prints as an A4 report
 - Void, refund and discount have roles defined but **no screens**
 - Stock counting tracks units, not cost — there is no full stock valuation yet
 - Profit appears only for sale lines that had a known cost; it is not a complete
@@ -222,14 +223,14 @@ This is the whole counter flow, from idle till to done.
      cash payment, in one transaction;
    - subtracts tracked stock for the items sold;
    - clears the cart and puts the cursor back in the search field at the top for
-     the next customer. The change you read in step 7 lingers in the rail, with
-     **Copy receipt**, until the next scan or `Escape` — no confirmation panel
-     to dismiss, and the receipt is kept on the sale.
+     the next customer. The change you read in step 7 lingers in the rail until
+     the next scan or `Escape` — no confirmation panel to dismiss, and the receipt
+     is kept on the sale.
 9. Open **Transactions** (`F2`) → the sale whenever you need the slip again — lines,
-   amount paid, method, change. **Copy receipt** puts it on the clipboard as
-   text. **Save A4 PDF** writes the same slip to a file at A4 size; **Open PDF**
-   shows that file in the computer's own viewer. A credit sale always carries a
-   marked credit block with what has been settled and what is still due.
+   amount paid, method, change. **Print A4** sends that slip to the printer, or
+   opens it in the computer's PDF viewer when no printer is set up; **Open PDF**
+   only shows the file. A credit sale always carries a marked credit block with
+   what has been settled and what is still due.
 10. Questions mid-sale? The cart stays put — even if the till auto-locks after
     five idle minutes, nothing is lost.
 
@@ -776,9 +777,10 @@ and your "why is this always out of stock" list.
 
 **Transactions** (`F2`) lists every sale in the range (max 100), newest first. Tap a
 row for the receipt: shop name, sale number, time, cashier, lines with qty ×
-unit, rounding lines if any, total, amount paid, method, and change. **Copy
-receipt** puts it on the clipboard as text — useful for WhatsApp confirmations
-or dispute handling.
+unit, rounding lines if any, total, amount paid, method, and change. **Print A4**
+puts that slip on paper; **Open PDF** shows the same page in the computer's
+viewer. The **Print A4** action in the toolbar prints the transactions currently
+listed, with the same window, scope and amounts.
 
 The search bar (Ctrl+F) finds a sale by receipt number, customer name, cashier,
 item name or amount in minor units — the questions a customer asks at the counter.
@@ -898,7 +900,8 @@ internet, ever — do not port-forward it.
 ## 11. Known limits of this build
 
 - Cash only; no mobile money or card tender UI (`payments.method` is `cash`)
-- No direct printing — save the slip as an A4 PDF and print that file from the computer if needed
+- No 58 mm or 80 mm thermal printing yet; A4 is the one paper size, and a
+  machine without a configured printer prints through the PDF viewer
 - Void / refund / discount / drawer-open are permissioned but have no screens
 - Stock counting tracks units, not value; a purchase can record a unit cost, but there
   is no full stock valuation
