@@ -18,11 +18,10 @@ pub fn sale_detail_modal(ctx: &egui::Context, state: &mut State) {
     let currency = state.currency;
     let shop = state.settings.shop_name().to_owned();
     let paper = crate::receipt::Paper::from_receipt(&shop, &state.settings.receipt);
-    let copy_text = crate::receipt::plain(detail, &paper, currency);
-    // Built before the modal opens: the dialog blocks the thread, and the PDF
-    // is pure data, so nothing needs the UI borrow while the operator browses.
-    // The shop's accent comes from the installed theme, so paper and screen
-    // agree without a second setting to keep in step.
+    // Built before the modal opens: the PDF is pure data, so nothing needs the
+    // UI borrow while the operator browses. The shop's accent comes from the
+    // installed theme, so paper and screen agree without a second setting to
+    // keep in step.
     let accent = ui_kit::theme::current(ctx).accent;
     let pdf = crate::a4::sale_pdf(
         detail,
@@ -53,31 +52,6 @@ pub fn sale_detail_modal(ctx: &egui::Context, state: &mut State) {
         actions::footer(ui, |ui| {
             if actions::secondary(ui, "Close").clicked() {
                 close = true;
-            }
-            // Same slip, as text: this is the screen an owner opens when a
-            // customer is asking about a figure, and the answer has to travel.
-            if actions::secondary(ui, "Copy receipt")
-                .on_hover_text("Copy this slip as text")
-                .clicked()
-            {
-                ui.ctx().copy_text(copy_text.clone());
-                next_notice = Some("Copied to the clipboard.".to_owned());
-            }
-            if actions::secondary(ui, "Save PDF")
-                .on_hover_text("Write this receipt as an A4 PDF file")
-                .clicked()
-            {
-                let name = crate::a4::file_name(detail);
-                let dialog = rfd::FileDialog::new()
-                    .set_title("Save the receipt as a PDF")
-                    .set_file_name(&name)
-                    .add_filter("PDF", &["pdf"]);
-                if let Some(path) = dialog.save_file() {
-                    next_notice = Some(match std::fs::write(&path, &pdf) {
-                        Ok(()) => format!("Saved {}", path.display()),
-                        Err(error) => format!("Could not save the PDF: {error}"),
-                    });
-                }
             }
             if actions::secondary(ui, "Open PDF")
                 .on_hover_text("Open this receipt in the computer's PDF viewer")
