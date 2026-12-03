@@ -5,6 +5,42 @@
 //! worth recording because it moves stock.
 
 use super::*;
+use crate::print::report::{Column, Report};
+use printing::Align;
+
+/// The amounts the shop owes suppliers, on A4.
+///
+/// The rows are the balances the directory reads and the totals come from the
+/// same `payables_totals` query as the dashboard, so the paper agrees with both.
+fn supplier_balances_report(state: &State) -> Report {
+    let mut report = Report::new("We owe suppliers")
+        .context("As of printing")
+        .meta(
+            "Suppliers with a balance",
+            state.supplier_balances.len().to_string(),
+        )
+        .columns(vec![
+            Column::new("SUPPLIER", Align::Left, 3.0),
+            Column::new("OUTSTANDING", Align::Right, 2.0),
+            Column::new("OVERDUE", Align::Right, 2.0),
+        ])
+        .note("Balances are as of printing, not the delivery date.");
+
+    for balance in &state.supplier_balances {
+        if balance.outstanding_minor <= 0 {
+            continue;
+        }
+        report = report.row(&[
+            &balance.name,
+            &state.money(balance.outstanding_minor),
+            &state.money(balance.overdue_minor),
+        ]);
+    }
+    let (owed, overdue) = crate::db::payables_totals(&state.store);
+    report
+        .total("Owed to suppliers", state.money(owed))
+        .total("Past due", state.money(overdue))
+}
 
 /// Short label for the collapsed supplier details section.
 ///
@@ -1015,6 +1051,7 @@ impl Module for Suppliers {
             return;
         }
         let mut new = false;
+        let mut print = false;
         action_bar(
             ui,
             PageLeft::Search {
@@ -1023,6 +1060,12 @@ impl Module for Suppliers {
                 count: None,
             },
             |ui| {
+                if actions::toolbar_compact(ui, "Print A4")
+                    .on_hover_text("Print the amounts owed to suppliers as an A4 report")
+                    .clicked()
+                {
+                    print = true;
+                }
                 if actions::primary_compact(ui, "New supplier").clicked() {
                     new = true;
                 }
@@ -1030,6 +1073,19 @@ impl Module for Suppliers {
         );
         if new {
             state.start_supplier();
+        }
+        if print {
+            let report = supplier_balances_report(state);
+            let accent = ui_kit::theme::current(ui.ctx()).accent;
+            state.file_notice = Some(
+                match crate::print::send_report(
+                    &report,
+                    printing::Color::new(accent.r, accent.g, accent.b),
+                ) {
+                    Ok(route) => route.message(),
+                    Err(error) => format!("Could not print the report: {error}"),
+                },
+            );
         }
     }
 
