@@ -8,8 +8,9 @@
 use printing::{Align, Color, Document, Page};
 
 use crate::print::layout::{
-    BODY_BOTTOM, CENTRE, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH,
-    draw_table_header, draw_wrapped_pair, pair_lines, safe_file_name,
+    BODY_BOTTOM, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH,
+    draw_badge_right, draw_footer, draw_table_header, draw_wrapped_pair, pair_lines,
+    safe_file_name,
 };
 
 /// One column of a report table. Weights split the width; the alignment says
@@ -139,21 +140,30 @@ pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
 
     let mut pages = vec![Page::a4()];
     pages[0].rect_filled(LEFT, 14.0, WIDTH, 1.4, accent);
-    let mut y = 26.0;
-    for line in title_style.wrap(&report.title, WIDTH) {
-        title_style.put(&mut pages[0], CENTRE, y, Align::Center, &line);
-        y += 7.0;
+    let mut y = 23.0;
+    let header_top = y;
+    for line in title_style.wrap(&report.title, 125.0) {
+        title_style.put(&mut pages[0], LEFT, y, Align::Left, &line);
+        y += 6.8;
     }
     if !report.context.trim().is_empty() {
         small.put(
             &mut pages[0],
-            CENTRE,
-            y + 1.0,
-            Align::Center,
+            LEFT,
+            y + 0.5,
+            Align::Left,
             &report.context,
         );
-        y += 6.0;
+        y += 5.5;
     }
+    draw_badge_right(
+        &mut pages[0],
+        RIGHT,
+        header_top - 3.5,
+        "REPORT",
+        WASH,
+        accent,
+    );
     y += 3.0;
 
     if !report.meta.is_empty() {
@@ -225,18 +235,9 @@ pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
     }
 
     let total_pages = pages.len();
+    let footer_note = report.notes.join(" - ");
     for (index, page) in pages.iter_mut().enumerate() {
-        page.rule_colored(LEFT, 268.0, RIGHT, 268.0, LINE);
-        for (line, note) in report.notes.iter().enumerate() {
-            small.put(page, CENTRE, 275.0 + line as f64 * 5.0, Align::Center, note);
-        }
-        small.put(
-            page,
-            RIGHT,
-            289.0,
-            Align::Right,
-            &format!("Page {} of {}", index + 1, total_pages),
-        );
+        draw_footer(page, &report.title, &footer_note, index + 1, total_pages);
     }
 
     let mut pages = pages.into_iter();

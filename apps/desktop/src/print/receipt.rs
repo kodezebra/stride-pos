@@ -17,8 +17,9 @@ use printing::{Align, Color, Document, Page, Rect};
 
 use crate::db::SaleDetail;
 use crate::print::layout::{
-    BODY_BOTTOM, CENTRE, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH,
-    draw_table_header, draw_wrapped_pair, pair_lines, safe_file_name,
+    BODY_BOTTOM, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH, ZEBRA,
+    draw_badge_right, draw_footer, draw_kv_block, draw_table_header, draw_wrapped_pair, pair_lines,
+    safe_file_name,
 };
 use crate::receipt::{Paper, Row};
 
@@ -86,37 +87,79 @@ pub fn sale_pdf(
     let mut y = 14.0;
     let mut i = 0;
 
-    // Letterhead: one accent rule, the shop, and a quiet document label.
+    // Asymmetric two-column enterprise letterhead:
+    // Left: shop name & contact details. Right: document title, status pills & metadata.
     pages[0].rect_filled(LEFT, y, WIDTH, 1.4, accent);
-    y += 11.0;
+    y += 9.0;
+    let header_top = y;
+    let mut left_y = header_top;
     if let Some(Row::Shop(name)) = body.first() {
-        for line in title.wrap(name, WIDTH) {
-            title.put(&mut pages[0], CENTRE, y, Align::Center, &line);
-            y += 7.0;
+        for line in title.wrap(name, 105.0) {
+            title.put(&mut pages[0], LEFT, left_y, Align::Left, &line);
+            left_y += 6.8;
         }
         i = 1;
     }
-    // A sale that charges tax, or one sent on credit, is the customer's proof
-    // of a debt as well as a receipt: call it what the customer will file it as.
+    while i < body.len() {
+        match &body[i] {
+            Row::Centered(line) => {
+                small.put(&mut pages[0], LEFT, left_y, Align::Left, line);
+                left_y += 4.5;
+            }
+            Row::Blank => left_y += 1.5,
+            _ => break,
+        }
+        i += 1;
+    }
+
+    let doc_style = Style {
+        size: 13.5,
+        bold: true,
+        color: accent,
+    };
     let label = if detail.is_on_credit || detail.tax_minor > 0 {
         "TAX INVOICE"
     } else {
         "RECEIPT"
     };
-    small.put(&mut pages[0], CENTRE, y + 1.0, Align::Center, label);
-    y += 7.0;
-    while i < body.len() {
-        match &body[i] {
-            Row::Centered(line) => {
-                small.put(&mut pages[0], CENTRE, y, Align::Center, line);
-                y += 4.6;
-            }
-            Row::Blank => y += 2.0,
-            _ => break,
-        }
-        i += 1;
+    doc_style.put(&mut pages[0], RIGHT, header_top, Align::Right, label);
+
+    let mut pill_x = RIGHT;
+    let pill_y = header_top + 2.8;
+    if reprint {
+        pill_x = draw_badge_right(
+            &mut pages[0],
+            pill_x,
+            pill_y,
+            "REPRINT",
+            WASH,
+            MUTED,
+        ) - 2.0;
     }
-    y += 2.0;
+    let (status_text, status_bg, status_fg) = if detail.is_on_credit && detail.balance_minor > 0 {
+        ("ON CREDIT", WASH, accent)
+    } else {
+        ("PAID", Color::hex(0xdc_fc_e7), Color::hex(0x16_65_34))
+    };
+    draw_badge_right(&mut pages[0], pill_x, pill_y, status_text, status_bg, status_fg);
+
+    let right_y = header_top + 11.5;
+    let ref_no = detail
+        .receipt_no
+        .as_deref()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("#{}", detail.id));
+    let kv_end = draw_kv_block(
+        &mut pages[0],
+        132.0,
+        RIGHT,
+        right_y,
+        &[("Receipt #", &ref_no)],
+        &small,
+        &body_style,
+    );
+
+    y = left_y.max(kv_end) + 2.5;
     pages[0].rule_colored(LEFT, y, RIGHT, y, accent);
     pages[0].rule_colored(LEFT, y + 0.6, RIGHT, y + 0.6, LINE);
     y += 5.0;
@@ -174,6 +217,7 @@ pub fn sale_pdf(
             ("AMOUNT", Align::Right, TEXT_RIGHT),
         ],
     );
+    let mut row_index = 0usize;
     while i < body.len() && !matches!(body[i], Row::Divider) {
         let row_height = row_box_height(&body[i], &body_style, &small);
         if y + row_height > BODY_BOTTOM {
@@ -187,13 +231,16 @@ pub fn sale_pdf(
                     ("AMOUNT", Align::Right, TEXT_RIGHT),
                 ],
             );
+            row_index = 0;
         }
-        draw_table_row(pages.last_mut().unwrap(), &body[i], y, &body_style, &small);
+        let page = pages.last_mut().unwrap();
+        if row_index % 2 == 1 {
+            page.rect_filled(LEFT, y, WIDTH, row_height, ZEBRA);
+        }
+        draw_table_row(page, &body[i], y, &body_style, &small);
         y += row_height;
-        pages
-            .last_mut()
-            .unwrap()
-            .rule_colored(LEFT, y, RIGHT, y, LINE);
+        page.rule_colored(LEFT, y, RIGHT, y, LINE);
+        row_index += 1;
         i += 1;
     }
     if matches!(body.get(i), Some(Row::Divider)) {
@@ -265,7 +312,7 @@ pub fn sale_pdf(
                 }
                 if *is_total {
                     let page = pages.last_mut().unwrap();
-                    let box_top = y - 2.0;
+                    let box_top = y + 2.0;
                     page.push(Rect {
                         x_mm: LEFT,
                         y_mm: box_top,
@@ -276,8 +323,8 @@ pub fn sale_pdf(
                         stroke: None,
                     });
                     page.rect_filled(LEFT, box_top, 1.2, 10.0, accent);
-                    loud.put(page, TEXT_LEFT, box_top + 6.2, Align::Left, label);
-                    loud.put(page, TEXT_RIGHT, box_top + 6.2, Align::Right, value);
+                    loud.put(page, TEXT_LEFT, box_top + 6.5, Align::Left, label);
+                    loud.put(page, TEXT_RIGHT, box_top + 6.5, Align::Right, value);
                     y = box_top + 13.0;
                 } else {
                     let style = if is_paid_by { &strong } else { &body_style };
@@ -344,18 +391,9 @@ pub fn sale_pdf(
 
     // Footer on every page, with the page count a reader can check.
     let total = pages.len();
+    let footer_note = footer.join(" - ");
     for (index, page) in pages.iter_mut().enumerate() {
-        page.rule_colored(LEFT, 268.0, RIGHT, 268.0, LINE);
-        for (line, text) in footer.iter().enumerate() {
-            small.put(page, CENTRE, 275.0 + line as f64 * 5.0, Align::Center, text);
-        }
-        small.put(
-            page,
-            RIGHT,
-            289.0,
-            Align::Right,
-            &format!("Page {} of {}", index + 1, total),
-        );
+        draw_footer(page, paper.shop, &footer_note, index + 1, total);
     }
 
     let mut pages = pages.into_iter();
