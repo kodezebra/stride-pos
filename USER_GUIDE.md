@@ -42,8 +42,8 @@ one file on that machine.
 **What it does not do yet**
 
 - Payments are **cash only** — no mobile money, no cards
-- Receipts can be previewed or printed on A4 from Transactions; the Transactions,
-  Regulars and Products lists print as A4 reports
+- Receipts can be previewed or printed on A4 from Transactions; the Day,
+  Transactions, Regulars, Products and Suppliers pages print A4 reports
 - Void, refund and discount have roles defined but **no screens**
 - Stock counting tracks units, not cost — there is no full stock valuation yet
 - Profit appears only for sale lines that had a known cost; it is not a complete
@@ -780,8 +780,9 @@ row for the receipt: shop name, sale number, time, cashier, lines with qty ×
 unit, rounding lines if any, total, amount paid, method, and change. **Print A4**
 puts that slip on paper; **Open PDF** shows the same page in the computer's
 viewer. The **Print A4** action in the toolbar prints the transactions currently
-listed, with the same window, scope and amounts. The **Regulars** and **Products**
-pages have the same action for who owes the shop and for the catalog on screen.
+listed, with the same window, scope and amounts. **Day**, **Regulars**,
+**Products** and **Suppliers** have the same action for their range, who owes
+the shop, the catalog on screen and what the shop owes.
 
 The search bar (Ctrl+F) finds a sale by receipt number, customer name, cashier,
 item name or amount in minor units — the questions a customer asks at the counter.

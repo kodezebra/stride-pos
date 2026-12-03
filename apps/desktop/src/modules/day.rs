@@ -5,6 +5,66 @@
 //! caption live here beside the cards that show them.
 
 use super::*;
+use crate::print::report::{Column, Report};
+use printing::Align;
+
+/// The figures and tables on this dashboard, on A4.
+///
+/// The same queries feed the screen and the page, including the range the
+/// sidebar selected and the person the scope is showing, so the two cannot
+/// disagree about what a day took.
+fn day_report(state: &State) -> Report {
+    let range = state::trend_window(state.trend_range);
+    let scope = state.report_scope();
+    let shop = scope.is_shop();
+    let user = scope.user().map(str::to_owned);
+    let user = user.as_deref();
+    let (count, takings) = crate::db::totals(&state.store, range, user);
+    let margin = crate::db::margin(&state.store, range, user);
+
+    let mut report = Report::new("Day report")
+        .context(format!(
+            "{} · {}",
+            state::range_caption(range),
+            comparison_caption(range, shop)
+        ))
+        .meta(
+            "Cashier",
+            if shop {
+                "All cashiers".to_owned()
+            } else {
+                user.unwrap_or("-").to_owned()
+            },
+        )
+        .meta("Takings", state.money(takings))
+        .meta("Sales", count.to_string())
+        .columns(vec![
+            Column::new("ITEM OR TENDER", Align::Left, 3.0),
+            Column::new("COUNT", Align::Right, 1.0),
+            Column::new("AMOUNT", Align::Right, 2.0),
+        ])
+        .note("The payment mix follows the item list, over the same range.");
+
+    for item in crate::db::top_items(&state.store, range, 20, user) {
+        report = report.row(&[
+            &item.name,
+            &item.qty.to_string(),
+            &state.money(item.revenue),
+        ]);
+    }
+    for method in crate::db::by_method(&state.store, range, user) {
+        report = report.row(&[
+            &format!("Paid by {}", state::payment_method_label(&method.method)),
+            &method.sales.to_string(),
+            &state.money(method.amount_minor),
+        ]);
+    }
+    if margin.discount_minor > 0 {
+        report = report.total("Discounts given", state.money(margin.discount_minor));
+    }
+    report.total("Takings", state.money(takings))
+}
+
 // ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
@@ -18,6 +78,31 @@ impl Module for Dashboard {
             if regions::nav_item(ui, state.trend_range == index, label).clicked() {
                 state.trend_range = index;
             }
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, state: &mut State) {
+        let mut print = false;
+        action_bar(ui, PageLeft::Title("Day"), |ui| {
+            if actions::toolbar_compact(ui, "Print A4")
+                .on_hover_text("Print this range's figures and tables as an A4 report")
+                .clicked()
+            {
+                print = true;
+            }
+        });
+        if print {
+            let report = day_report(state);
+            let accent = ui_kit::theme::current(ui.ctx()).accent;
+            state.file_notice = Some(
+                match crate::print::send_report(
+                    &report,
+                    printing::Color::new(accent.r, accent.g, accent.b),
+                ) {
+                    Ok(route) => route.message(),
+                    Err(error) => format!("Could not print the report: {error}"),
+                },
+            );
         }
     }
 

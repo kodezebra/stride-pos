@@ -151,8 +151,8 @@ and the sale is recorded with the name of whoever took it, on Day.
   first on the shop code and then on the barcode. Stock and cost are never
   written by a file
 - receipts can be previewed or printed on A4 from a sale in Transactions; the
-  Transactions, Regulars (who owes us) and Products (catalog and stock) lists
-  print as A4 reports. With no printer configured the PDF opens in the
+  Day, Transactions, Regulars, Products and Suppliers pages print their figures
+  and lists as A4 reports. With no printer configured the PDF opens in the
   computer's viewer for its Print dialog
 - void, refund and discount have permissions but no screen yet
 - purchases record a unit cost and profit appears in Trends once sales
