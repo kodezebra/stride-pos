@@ -109,27 +109,25 @@ fn credit_detail(detail: &SaleDetail) -> Option<String> {
     if !detail.is_on_credit {
         return None;
     }
-    let due = match detail.due_date.as_deref() {
-        Some(date) => {
-            let parts: Vec<&str> = date.split('-').collect();
-            if parts.len() == 3 {
-                format!("{}/{}/{}", parts[2], parts[1], parts[0])
-            } else {
-                date.to_owned()
-            }
-        }
-        None => "—".to_owned(),
-    };
     let invoice = detail
         .invoice_no
         .clone()
         .unwrap_or_else(|| format!("#{}", detail.id));
-    Some(format!(
-        "{} · due {} · inv {}",
-        crate::db::terms_label(&detail.terms),
-        due,
-        invoice
-    ))
+    let terms = crate::db::terms_label(&detail.terms);
+    match detail.due_date.as_deref() {
+        Some(date) => {
+            let parts: Vec<&str> = date.split('-').collect();
+            let due = if parts.len() == 3 {
+                format!("{}/{}/{}", parts[2], parts[1], parts[0])
+            } else {
+                date.to_owned()
+            };
+            Some(format!("{terms} · due {due} · inv {invoice}"))
+        }
+        // A sale settled on receipt has no due date to print. Inventing one
+        // would put a dash where a customer expects a date.
+        None => Some(format!("{terms} · inv {invoice}")),
+    }
 }
 
 pub fn rows(
@@ -912,7 +910,7 @@ fn cashier(detail: &SaleDetail) -> String {
 /// Repeating `USh` on every line spends width on a narrow slip and tells the
 /// customer what they already know. The currency is named once, on the total
 /// row, and the figures beneath it stay a clean right-aligned column.
-fn amount(minor: i64, currency: Currency) -> String {
+pub(crate) fn amount(minor: i64, currency: Currency) -> String {
     let scale = Money::new(minor, currency).scale() as usize;
     let sign = if minor < 0 { "-" } else { "" };
     let digits = minor.unsigned_abs().to_string();
