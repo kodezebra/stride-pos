@@ -1,8 +1,8 @@
 # Zedko POS
 
-A till for small shops. It runs on the shop's own computer and keeps working
-with no internet, no account, and no cloud — your sales stay in one file on that
-machine.
+Zedko POS helps you sell, keep track of what is on the shelf, and see who owes
+you. It runs on the shop's own computer, with no internet, no online account,
+and no cloud.
 
 Project site: https://kodezebra.github.io/zedko-pos/
 
