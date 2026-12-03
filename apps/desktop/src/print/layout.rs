@@ -20,6 +20,8 @@ pub const INK: Color = Color::hex(0x0f_17_2a);
 pub const MUTED: Color = Color::hex(0x64_70_80);
 pub const LINE: Color = Color::hex(0xd8_de_e7);
 pub const WASH: Color = Color::hex(0xf3_f6_f9);
+pub const ZEBRA: Color = Color::hex(0xf8_fa_fc);
+pub const FOOTER_Y: f64 = 278.0;
 
 /// One text style. Styles are values so a page can mix a quiet reference
 /// number and a loud total without either renderer guessing at the other's
@@ -126,6 +128,72 @@ pub fn draw_table_header(
     }
     page.rule_colored(LEFT, y + height, RIGHT, y + height, LINE);
     y + height
+}
+
+/// A compact status pill (e.g., PAID, ON CREDIT, REPRINT) aligned by its right edge.
+pub fn draw_badge_right(
+    page: &mut Page,
+    right_x: f64,
+    y: f64,
+    text: &str,
+    bg: Color,
+    fg: Color,
+) -> f64 {
+    let style = Style {
+        size: 7.5,
+        bold: true,
+        color: fg,
+    };
+    let text_w = style.width(text);
+    let pad_x = 3.0;
+    let w = text_w + pad_x * 2.0;
+    let h = 5.2;
+    let x = right_x - w;
+    page.rect_filled(x, y, w, h, bg);
+    style.put(page, x + pad_x, y + 3.6, Align::Left, text);
+    x
+}
+
+/// A right-aligned key-value metadata block. Returns the next y baseline.
+pub fn draw_kv_block(
+    page: &mut Page,
+    left_x: f64,
+    right_x: f64,
+    mut y: f64,
+    pairs: &[(&str, &str)],
+    label_style: &Style,
+    value_style: &Style,
+) -> f64 {
+    for (label, value) in pairs {
+        label_style.put(page, left_x, y, Align::Left, label);
+        value_style.put(page, right_x, y, Align::Right, value);
+        y += 4.6;
+    }
+    y
+}
+
+/// Consistent 3-zone enterprise footer at the bottom of every A4 page.
+pub fn draw_footer(
+    page: &mut Page,
+    shop_name: &str,
+    note: &str,
+    page_num: usize,
+    total_pages: usize,
+) {
+    let style = Style {
+        size: 7.5,
+        bold: false,
+        color: MUTED,
+    };
+    page.rule_colored(LEFT, FOOTER_Y - 4.0, RIGHT, FOOTER_Y - 4.0, LINE);
+    if !shop_name.is_empty() {
+        style.put(page, LEFT, FOOTER_Y, Align::Left, shop_name);
+    }
+    if !note.is_empty() {
+        style.put(page, CENTRE, FOOTER_Y, Align::Center, note);
+    }
+    let page_label = format!("Page {page_num} of {total_pages}");
+    style.put(page, RIGHT, FOOTER_Y, Align::Right, &page_label);
 }
 
 /// A filename a shop can find again: the printed reference, with anything a
