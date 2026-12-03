@@ -424,6 +424,7 @@ fn catalog_report(state: &State) -> Report {
     let stock = stock_labels[state.stock_filter.min(stock_labels.len() - 1)];
 
     let mut report = Report::new("Catalog and stock")
+        .brand_from_settings(&state.settings)
         .context(format!("{shelf} · {stock}"))
         .meta("Products", visible.len().to_string())
         .columns(vec![
@@ -1918,16 +1919,10 @@ impl Module for Products {
         }
         if print {
             let report = catalog_report(state);
-            let accent = ui_kit::theme::current(ui.ctx()).accent;
-            state.file_notice = Some(
-                match crate::print::send_report(
-                    &report,
-                    printing::Color::new(accent.r, accent.g, accent.b),
-                ) {
-                    Ok(route) => route.message(),
-                    Err(error) => format!("Could not print the report: {error}"),
-                },
-            );
+            state.file_notice = Some(match crate::print::send_report(&report) {
+                Ok(route) => route.message(),
+                Err(error) => format!("Could not print the report: {error}"),
+            });
         }
         if export_visible {
             state.start_export(ExportKind::Products);

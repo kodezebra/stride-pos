@@ -23,6 +23,7 @@ fn day_report(state: &State) -> Report {
     let margin = crate::db::margin(&state.store, range, user);
 
     let mut report = Report::new("Day report")
+        .brand_from_settings(&state.settings)
         .context(format!(
             "{} · {}",
             state::range_caption(range),
@@ -93,16 +94,10 @@ impl Module for Dashboard {
         });
         if print {
             let report = day_report(state);
-            let accent = ui_kit::theme::current(ui.ctx()).accent;
-            state.file_notice = Some(
-                match crate::print::send_report(
-                    &report,
-                    printing::Color::new(accent.r, accent.g, accent.b),
-                ) {
-                    Ok(route) => route.message(),
-                    Err(error) => format!("Could not print the report: {error}"),
-                },
-            );
+            state.file_notice = Some(match crate::print::send_report(&report) {
+                Ok(route) => route.message(),
+                Err(error) => format!("Could not print the report: {error}"),
+            });
         }
     }
 

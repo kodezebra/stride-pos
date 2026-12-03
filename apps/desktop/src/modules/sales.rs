@@ -26,6 +26,7 @@ fn sales_report(state: &State) -> Report {
     );
 
     let mut report = Report::new("Transactions")
+        .brand_from_settings(&state.settings)
         .context(format!(
             "{} · {}",
             state::range_caption(state.range),
@@ -81,17 +82,8 @@ pub fn sale_detail_modal(ctx: &egui::Context, state: &mut State) {
     let shop = state.settings.shop_name().to_owned();
     let paper = crate::receipt::Paper::from_receipt(&shop, &state.settings.receipt);
     // Built before the modal opens: the PDF is pure data, so nothing needs the
-    // UI borrow while the operator browses. The shop's accent comes from the
-    // installed theme, so paper and screen agree without a second setting to
-    // keep in step.
-    let accent = ui_kit::theme::current(ctx).accent;
-    let pdf = crate::print::receipt::sale_pdf(
-        detail,
-        &paper,
-        currency,
-        true,
-        printing::Color::new(accent.r, accent.g, accent.b),
-    );
+    // UI borrow while the operator browses.
+    let pdf = crate::print::receipt::sale_pdf(detail, &paper, currency, true);
 
     // A notice lives on the state, not in this function: the file dialogs block
     // the frame, and the message must still be there on the next one.
@@ -513,16 +505,10 @@ impl Module for Sales {
         }
         if print {
             let report = sales_report(state);
-            let accent = ui_kit::theme::current(ui.ctx()).accent;
-            state.file_notice = Some(
-                match crate::print::send_report(
-                    &report,
-                    printing::Color::new(accent.r, accent.g, accent.b),
-                ) {
-                    Ok(route) => route.message(),
-                    Err(error) => format!("Could not print the report: {error}"),
-                },
-            );
+            state.file_notice = Some(match crate::print::send_report(&report) {
+                Ok(route) => route.message(),
+                Err(error) => format!("Could not print the report: {error}"),
+            });
         }
     }
 
