@@ -16,6 +16,7 @@ use printing::Align;
 /// a figure the shop has not already been shown.
 fn balances_report(state: &State) -> Report {
     let mut report = Report::new("Who owes us")
+        .brand_from_settings(&state.settings)
         .context("As of printing")
         .meta(
             "Regulars with a balance",
@@ -210,16 +211,10 @@ impl Module for Customers {
         });
         if print {
             let report = balances_report(state);
-            let accent = ui_kit::theme::current(ui.ctx()).accent;
-            state.file_notice = Some(
-                match crate::print::send_report(
-                    &report,
-                    printing::Color::new(accent.r, accent.g, accent.b),
-                ) {
-                    Ok(route) => route.message(),
-                    Err(error) => format!("Could not print the report: {error}"),
-                },
-            );
+            state.file_notice = Some(match crate::print::send_report(&report) {
+                Ok(route) => route.message(),
+                Err(error) => format!("Could not print the report: {error}"),
+            });
         }
     }
 

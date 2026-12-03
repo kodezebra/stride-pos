@@ -4,13 +4,18 @@
 //! not. They do share the same page furniture and the same rule as the receipt:
 //! the content is built from the records the screen already shows, so a page
 //! cannot quote a figure the operator did not see on the till.
+//!
+//! Reports carry the same "Executive" house style as the sale receipt: the
+//! shop's dark masthead, bordered context cards, a dark table header, and a
+//! summary card against the right edge. Ink only, so every report is legible on
+//! any printer.
 
-use printing::{Align, Color, Document, Page};
+use printing::{Align, Document, Page};
 
 use crate::print::layout::{
-    BODY_BOTTOM, INK, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, TEXT_RIGHT, WASH, WIDTH,
-    draw_badge_right, draw_footer, draw_table_header, draw_wrapped_pair, pair_lines,
-    safe_file_name,
+    BODY_BOTTOM, Brand, LEFT, LINE, MUTED, RIGHT, Style, TEXT_LEFT, WIDTH, ZEBRA,
+    draw_continuation, draw_dark_table_header, draw_footer, draw_masthead, draw_stat_card,
+    draw_summary_card, safe_file_name, summary_card_height,
 };
 
 /// One column of a report table. Weights split the width; the alignment says
@@ -39,6 +44,7 @@ impl Column {
 pub struct Report {
     pub title: String,
     pub context: String,
+    pub brand: Brand,
     pub meta: Vec<(String, String)>,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<String>>,
@@ -56,6 +62,13 @@ impl Report {
 
     pub fn context(mut self, context: impl Into<String>) -> Self {
         self.context = context.into();
+        self
+    }
+
+    /// The shop identity every report page carries. Taking it from the settings
+    /// here keeps the five report builders from each inventing a letterhead.
+    pub fn brand_from_settings(mut self, settings: &crate::settings::Settings) -> Self {
+        self.brand = Brand::from_settings(settings);
         self
     }
 
@@ -87,36 +100,26 @@ impl Report {
 }
 
 /// Lay a report out on A4 and return the PDF bytes.
-pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
+pub fn report_pdf(report: &Report) -> Vec<u8> {
     let title_style = Style {
         size: 19.0,
         bold: true,
-        color: INK,
+        color: crate::print::layout::INK,
     };
     let small = Style {
-        size: 8.5,
+        size: 8.0,
         bold: false,
-        color: MUTED,
-    };
-    let heading = Style {
-        size: 8.5,
-        bold: true,
         color: MUTED,
     };
     let body = Style {
-        size: 9.5,
+        size: 9.2,
         bold: false,
-        color: INK,
+        color: crate::print::layout::INK,
     };
-    let strong = Style {
-        size: 10.0,
+    let card_value = Style {
+        size: 9.6,
         bold: true,
-        color: INK,
-    };
-    let loud = Style {
-        size: 11.0,
-        bold: true,
-        color: accent,
+        color: crate::print::layout::INK,
     };
 
     let columns = if report.columns.is_empty() {
@@ -139,49 +142,50 @@ pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
         .collect();
 
     let mut pages = vec![Page::a4()];
-    pages[0].rect_filled(LEFT, 14.0, WIDTH, 1.4, accent);
-    let mut y = 23.0;
-    let header_top = y;
-    for line in title_style.wrap(&report.title, 125.0) {
-        title_style.put(&mut pages[0], LEFT, y, Align::Left, &line);
-        y += 6.8;
+    // The report's period belongs beside its title, not repeated in the band.
+    let mut y = draw_masthead(&mut pages[0], &report.brand, "REPORT", "");
+
+    // The report's own name is the largest line on the page once the masthead
+    // has established whose document this is.
+    y += 4.0;
+    for line in title_style.wrap(&report.title, 150.0) {
+        title_style.put(&mut pages[0], LEFT, y + 3.0, Align::Left, &line);
+        y += 7.2;
     }
     if !report.context.trim().is_empty() {
-        small.put(
-            &mut pages[0],
-            LEFT,
-            y + 0.5,
-            Align::Left,
-            &report.context,
-        );
+        small.put(&mut pages[0], LEFT, y + 3.0, Align::Left, &report.context);
         y += 5.5;
     }
-    draw_badge_right(
-        &mut pages[0],
-        RIGHT,
-        header_top - 3.5,
-        "REPORT",
-        WASH,
-        accent,
-    );
-    y += 3.0;
+    y += 4.0;
 
+    // Context figures as cards rather than a grey panel: the same shape as the
+    // receipt's reference cards, so the two documents read as one family.
     if !report.meta.is_empty() {
-        let row_step = 5.2;
-        let top = y - 3.5;
-        let height = report.meta.len() as f64 * row_step + 4.0;
-        pages[0].rect_filled(LEFT, top, WIDTH, height, WASH);
+        let gap = 4.0;
+        let columns_per_row = 3;
+        let card_h = 16.0;
+        let width = (WIDTH - gap * (columns_per_row - 1) as f64) / columns_per_row as f64;
         for (index, (label, value)) in report.meta.iter().enumerate() {
-            let baseline = top + row_step + index as f64 * row_step;
-            small.put(&mut pages[0], TEXT_LEFT, baseline, Align::Left, label);
-            if !value.is_empty() {
-                body.put(&mut pages[0], TEXT_RIGHT, baseline, Align::Right, value);
-            }
+            let row = index / columns_per_row;
+            let col = index % columns_per_row;
+            draw_stat_card(
+                pages.last_mut().unwrap(),
+                LEFT + col as f64 * (width + gap),
+                y + row as f64 * (card_h + gap),
+                width,
+                card_h,
+                label,
+                value,
+                &card_value,
+                Align::Left,
+            );
         }
-        y = top + height + 5.0;
+        let rows_used = report.meta.len().div_ceil(columns_per_row);
+        y += rows_used as f64 * (card_h + gap) + 2.0;
     }
 
-    y = draw_table_header(pages.last_mut().unwrap(), y, &heading, &header);
+    y = draw_dark_table_header(pages.last_mut().unwrap(), y, &header);
+    let mut row_index = 0usize;
     for row in &report.rows {
         let cells: Vec<Vec<(String, Align)>> = columns
             .iter()
@@ -195,12 +199,16 @@ pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
             })
             .collect();
         let lines = cells.iter().map(Vec::len).max().unwrap_or(1);
-        let height = lines.saturating_sub(1) as f64 * 5.0 + 8.0;
+        let height = lines.saturating_sub(1) as f64 * 4.8 + 7.4;
         if y + height > BODY_BOTTOM {
-            y = new_page(&mut pages, &report.title, accent);
-            y = draw_table_header(pages.last_mut().unwrap(), y, &heading, &header);
+            y = new_page(&mut pages, &report.brand, &report.title);
+            y = draw_dark_table_header(pages.last_mut().unwrap(), y, &header);
+            row_index = 0;
         }
         let page = pages.last_mut().unwrap();
+        if row_index % 2 == 1 {
+            page.rect_filled(LEFT, y, WIDTH, height, ZEBRA);
+        }
         for (cell, (start, end)) in cells.iter().zip(edges.iter()) {
             for (index, (line, align)) in cell.iter().enumerate() {
                 let x = match align {
@@ -208,36 +216,80 @@ pub fn report_pdf(report: &Report, accent: Color) -> Vec<u8> {
                     Align::Center => (*start + *end) / 2.0,
                     Align::Right => *end - 2.0,
                 };
-                body.put(page, x, y + 5.0 + index as f64 * 5.0, *align, line);
+                body.put(page, x, y + 4.9 + index as f64 * 4.8, *align, line);
             }
         }
         y += height;
-        page.rule_colored(LEFT, y - 3.0, RIGHT, y - 3.0, LINE);
+        page.rule_colored(LEFT, y, RIGHT, y, LINE);
+        row_index += 1;
     }
 
-    if !report.totals.is_empty() {
-        y += 4.0;
-        for (index, (label, value)) in report.totals.iter().enumerate() {
-            let last = index + 1 == report.totals.len();
-            let style = if last { &loud } else { &strong };
-            if y + 12.0 > BODY_BOTTOM {
-                y = new_page(&mut pages, &report.title, accent);
+    // Totals hang from the right edge, with the report's notes in the space
+    // beside them. Both are body content, not footer decoration.
+    if !report.totals.is_empty() || !report.notes.is_empty() {
+        y += 5.0;
+        let card_width = 76.0;
+        let card_x = RIGHT - card_width;
+        let (summary_rows, total) = match report.totals.split_last() {
+            Some((last, rest)) => (rest.to_vec(), Some((last.0.as_str(), last.1.as_str()))),
+            None => (Vec::new(), None),
+        };
+        let card_height = if total.is_some() || !summary_rows.is_empty() {
+            summary_card_height(summary_rows.len(), total.is_some())
+        } else {
+            0.0
+        };
+        let note_width = (card_x - LEFT - 10.0).max(40.0);
+        let mut note_lines = Vec::new();
+        for note in &report.notes {
+            for line in small.wrap(note, note_width) {
+                note_lines.push(line);
             }
-            let page = pages.last_mut().unwrap();
-            if last {
-                page.rect_filled(LEFT, y - 2.0, WIDTH, 10.0, WASH);
-                page.rect_filled(LEFT, y - 2.0, 1.2, 10.0, accent);
+        }
+        let note_height = if note_lines.is_empty() {
+            0.0
+        } else {
+            8.0 + note_lines.len() as f64 * 4.6
+        };
+        let block_height = card_height.max(note_height);
+        if y + block_height > BODY_BOTTOM {
+            y = new_page(&mut pages, &report.brand, &report.title);
+        }
+        let top = y;
+        let page = pages.last_mut().unwrap();
+        if card_height > 0.0 {
+            draw_summary_card(
+                page,
+                card_x,
+                top,
+                card_width,
+                "TOTALS",
+                &summary_rows,
+                total,
+            );
+        }
+        if !note_lines.is_empty() {
+            Style {
+                size: 6.6,
+                bold: true,
+                color: MUTED,
             }
-            let lines = pair_lines(label, value, style);
-            draw_wrapped_pair(page, &lines, value, y + 5.0, style);
-            y += if last { 13.0 } else { lines.len() as f64 * 5.2 };
+            .put(page, TEXT_LEFT, top + 5.4, Align::Left, "NOTES");
+            for (index, line) in note_lines.iter().enumerate() {
+                small.put(
+                    page,
+                    TEXT_LEFT,
+                    top + 11.5 + index as f64 * 4.6,
+                    Align::Left,
+                    line,
+                );
+            }
         }
     }
 
     let total_pages = pages.len();
-    let footer_note = report.notes.join(" - ");
     for (index, page) in pages.iter_mut().enumerate() {
-        draw_footer(page, &report.title, &footer_note, index + 1, total_pages);
+        draw_footer(page, &report.brand, "", index + 1, total_pages);
     }
 
     let mut pages = pages.into_iter();
@@ -263,25 +315,13 @@ fn column_edges(columns: &[Column]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// A continuation page keeps the report title and a light header rule.
-fn new_page(pages: &mut Vec<Page>, title: &str, accent: Color) -> f64 {
+/// A continuation page keeps the shop band, the report name, and room for a
+/// repeated table header so a loose page can be identified and read.
+fn new_page(pages: &mut Vec<Page>, brand: &Brand, title: &str) -> f64 {
     let mut page = Page::a4();
-    page.rect_filled(LEFT, 14.0, WIDTH, 1.4, accent);
-    Style {
-        size: 8.5,
-        bold: false,
-        color: MUTED,
-    }
-    .put(
-        &mut page,
-        LEFT,
-        26.0,
-        Align::Left,
-        &format!("{title} — continued"),
-    );
-    page.rule_colored(LEFT, 30.0, RIGHT, 30.0, LINE);
+    let y = draw_continuation(&mut page, brand, title);
     pages.push(page);
-    38.0
+    y
 }
 
 /// A filename drawn from the title, safe for any filesystem.
@@ -320,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_report_is_an_a4_page_with_its_title_and_columns() {
-        let text = content(&report_pdf(&report(2), INK));
+        let text = content(&report_pdf(&report(2)));
         assert!(text.contains("Day's takings"), "{text}");
         assert!(text.contains("AMOUNT"), "{text}");
         assert!(text.contains("271,000"), "{text}");
@@ -329,21 +369,33 @@ mod tests {
 
     #[test]
     fn a_long_report_continues_and_repeats_the_heading() {
-        let text = content(&report_pdf(&report(60), INK));
+        let text = content(&report_pdf(&report(60)));
         assert!(text.contains("Page 1 of 3"), "{text}");
         assert!(text.contains("Page 3 of 3"), "{text}");
         assert_eq!(text.matches("AMOUNT").count(), 3, "{text}");
+    }
+
+    #[test]
+    fn a_report_is_ink_only() {
+        let text = content(&report_pdf(&report(2)));
+        assert!(text.contains("0.078 0.078 0.078 rg"), "{text}");
+        assert!(text.contains("REPORT"), "{text}");
+        assert!(text.contains("NOTES"), "{text}");
     }
 
     /// A real report for `pdfinfo` / `pdftoppm`; not part of the normal suite.
     #[test]
     #[ignore = "writes a sample PDF to /tmp/opencode"]
     fn dump_a4_report() {
-        std::fs::write(
-            "/tmp/opencode/pos-a4-report.pdf",
-            report_pdf(&report(3), INK),
-        )
-        .expect("sample report PDF");
+        let mut sample = report(3);
+        sample.brand = Brand::new(
+            "Nakawa Grocers",
+            "12 Main Rd, Kampala",
+            "0700 123 456",
+            "TIN 1000123456",
+        );
+        std::fs::write("/tmp/opencode/pos-a4-report.pdf", report_pdf(&sample))
+            .expect("sample report PDF");
     }
 
     #[test]
