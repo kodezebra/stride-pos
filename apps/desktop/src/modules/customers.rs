@@ -6,6 +6,53 @@
 //! and the row that opens the form is where the operator is already looking.
 
 use super::*;
+use crate::print::report::{Column, Report};
+use printing::Align;
+
+/// The balances the Shop card shows, on A4.
+///
+/// The rows are the same `state.customer_balances` the card reads, and the
+/// totals come from the same database query, so a printed reminder cannot name
+/// a figure the shop has not already been shown.
+fn balances_report(state: &State) -> Report {
+    let mut report = Report::new("Who owes us")
+        .context("As of printing")
+        .meta(
+            "Regulars with a balance",
+            state.customer_balances.len().to_string(),
+        )
+        .columns(vec![
+            Column::new("CUSTOMER", Align::Left, 3.0),
+            Column::new("LIMIT", Align::Right, 2.0),
+            Column::new("OUTSTANDING", Align::Right, 2.0),
+            Column::new("OVERDUE", Align::Right, 2.0),
+        ])
+        .note("Balances are as of printing, not the sale date.");
+
+    for balance in &state.customer_balances {
+        if balance.outstanding_minor <= 0 {
+            continue;
+        }
+        let fmt = |minor| money::Money::new(minor, state.currency).format();
+        report = report.row(&[
+            &balance.name,
+            &fmt(balance.credit_limit_minor),
+            &fmt(balance.outstanding_minor),
+            &fmt(balance.overdue_minor),
+        ]);
+    }
+
+    let (owed, overdue) = crate::db::receivables_totals(&state.store);
+    report
+        .total(
+            "Owed to us",
+            money::Money::new(owed, state.currency).format(),
+        )
+        .total(
+            "Past due",
+            money::Money::new(overdue, state.currency).format(),
+        )
+}
 
 /// The regular customers and the rate each one buys at.
 fn customers_card(ui: &mut egui::Ui, state: &mut State) {
@@ -151,6 +198,31 @@ fn customer_form(ui: &mut egui::Ui, state: &mut State) {
 pub(super) struct Customers;
 
 impl Module for Customers {
+    fn toolbar(&mut self, ui: &mut egui::Ui, state: &mut State) {
+        let mut print = false;
+        action_bar(ui, PageLeft::Title("Regulars"), |ui| {
+            if actions::toolbar_compact(ui, "Print A4")
+                .on_hover_text("Print who owes the shop as an A4 report")
+                .clicked()
+            {
+                print = true;
+            }
+        });
+        if print {
+            let report = balances_report(state);
+            let accent = ui_kit::theme::current(ui.ctx()).accent;
+            state.file_notice = Some(
+                match crate::print::send_report(
+                    &report,
+                    printing::Color::new(accent.r, accent.g, accent.b),
+                ) {
+                    Ok(route) => route.message(),
+                    Err(error) => format!("Could not print the report: {error}"),
+                },
+            );
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, _state: &mut State) {
         components::section_title(ui, "Regulars");
         components::caption(
