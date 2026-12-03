@@ -21,3 +21,20 @@ pub fn write_pdf(name: &str, pdf: &[u8]) -> io::Result<PathBuf> {
     std::fs::write(&path, pdf)?;
     Ok(path)
 }
+
+/// Write bytes, then hand them to the computer. Every Print A4 action ends
+/// here, so they all report a printer or a viewer in the same words.
+pub fn send_pdf(name: &str, pdf: &[u8]) -> io::Result<dispatch::Route> {
+    dispatch::print_pdf(&write_pdf(name, pdf)?)
+}
+
+/// Lay out a report and send it to the computer in one step.
+pub fn send_report(
+    report: &report::Report,
+    accent: printing::Color,
+) -> io::Result<dispatch::Route> {
+    send_pdf(
+        &report::file_name(&report.title),
+        &report::report_pdf(report, accent),
+    )
+}

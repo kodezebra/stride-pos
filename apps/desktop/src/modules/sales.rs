@@ -514,15 +514,11 @@ impl Module for Sales {
         if print {
             let report = sales_report(state);
             let accent = ui_kit::theme::current(ui.ctx()).accent;
-            let pdf = crate::print::report::report_pdf(
-                &report,
-                printing::Color::new(accent.r, accent.g, accent.b),
-            );
-            let name = crate::print::report::file_name(&report.title);
             state.file_notice = Some(
-                match crate::print::write_pdf(&name, &pdf)
-                    .and_then(|path| crate::print::dispatch::print_pdf(&path))
-                {
+                match crate::print::send_report(
+                    &report,
+                    printing::Color::new(accent.r, accent.g, accent.b),
+                ) {
                     Ok(route) => route.message(),
                     Err(error) => format!("Could not print the report: {error}"),
                 },

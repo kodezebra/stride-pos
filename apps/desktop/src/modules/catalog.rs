@@ -5,6 +5,8 @@
 //! target, the export and the editor all live beside the list they serve.
 
 use super::*;
+use crate::print::report::{Column, Report};
+use printing::Align;
 use ui_kit::tokens::DensityChoice;
 
 /// The stock order Square puts on its Stock overview, plus the catalog's own
@@ -395,6 +397,56 @@ pub(super) fn visible_catalog(
         _ => {}
     }
     visible
+}
+
+/// The catalog rows the screen is showing, on A4.
+///
+/// It uses the same `visible_catalog` as the table, so the printed page has
+/// exactly the products, order and stock the operator can see. Untracked
+/// products leave On hand blank rather than claiming a count of zero.
+fn catalog_report(state: &State) -> Report {
+    let needle = state.catalog_search.trim().to_lowercase();
+    let visible = visible_catalog(
+        &state.products,
+        &state.stock,
+        &state.expiring,
+        state.expiry_warning_days(),
+        state.category.as_deref(),
+        &needle,
+        state.stock_filter,
+        state.catalog_sort,
+    );
+    let shelf = state
+        .category
+        .clone()
+        .unwrap_or_else(|| "All shelves".to_owned());
+    let stock_labels = ["All stock", "Low stock", "Out of stock", "Expiring"];
+    let stock = stock_labels[state.stock_filter.min(stock_labels.len() - 1)];
+
+    let mut report = Report::new("Catalog and stock")
+        .context(format!("{shelf} · {stock}"))
+        .meta("Products", visible.len().to_string())
+        .columns(vec![
+            Column::new("PRODUCT", Align::Left, 3.0),
+            Column::new("CATEGORY", Align::Left, 2.0),
+            Column::new("PRICE", Align::Right, 1.5),
+            Column::new("ON HAND", Align::Right, 1.5),
+        ])
+        .note("On hand is blank for products with no tracked stock.");
+
+    for index in visible {
+        let product = &state.products[index];
+        let on_hand = stock_item(&state.stock, product.id)
+            .map(|item| item.on_hand.to_string())
+            .unwrap_or_default();
+        report = report.row(&[
+            &product.name,
+            &product.category,
+            &money::Money::new(product.price_minor, state.currency).format(),
+            &on_hand,
+        ]);
+    }
+    report
 }
 
 /// What a scanned code or a typed name resolved to.
@@ -1723,6 +1775,7 @@ impl Module for Products {
         let mut template = false;
         let mut export_visible = false;
         let mut export_all = false;
+        let mut print = false;
         // The archive is a view, not a catalog: its rows are not exportable and
         // starting a new product from it would hide the row just added.
         let archived_view = state.show_archived;
@@ -1809,6 +1862,14 @@ impl Module for Products {
                     }
                     ui.separator();
                     if ui
+                        .button("Print A4")
+                        .on_hover_text("Print the products on screen as an A4 report")
+                        .clicked()
+                    {
+                        print = true;
+                        ui.close();
+                    }
+                    if ui
                         .button("Export this view")
                         .on_hover_text(
                             "Save the products on screen with the columns the import reads",
@@ -1854,6 +1915,19 @@ impl Module for Products {
         }
         if update {
             state.start_import_picker(crate::state::ImportMode::Update);
+        }
+        if print {
+            let report = catalog_report(state);
+            let accent = ui_kit::theme::current(ui.ctx()).accent;
+            state.file_notice = Some(
+                match crate::print::send_report(
+                    &report,
+                    printing::Color::new(accent.r, accent.g, accent.b),
+                ) {
+                    Ok(route) => route.message(),
+                    Err(error) => format!("Could not print the report: {error}"),
+                },
+            );
         }
         if export_visible {
             state.start_export(ExportKind::Products);
