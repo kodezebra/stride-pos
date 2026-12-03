@@ -555,7 +555,7 @@ pub fn brand_logo(ctx: &egui::Context) -> egui::TextureHandle {
 
 fn brand_lockup(ui: &mut egui::Ui, logo: &egui::TextureHandle) {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
         ui.painter().image(
             logo.id(),
             rect,

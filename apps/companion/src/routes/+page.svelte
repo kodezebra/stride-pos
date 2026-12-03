@@ -22,7 +22,7 @@
 <div class="page">
   <header class="topbar">
     <span class="brand">
-      <img src={`${assets}/zedko-pos.png`} alt="" width="28" height="28" />
+      <img src={`${assets}/zedko-pos.png`} alt="" width="40" height="40" />
       <span class="eyebrow">Zedko Companion</span>
     </span>
     <span class="chip">⚡ {session.status?.battery ?? '--'}%</span>
