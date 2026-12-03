@@ -1537,7 +1537,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                 // a new key: let it check in from the lock screen too.
                 ui.add_space(SPACING.sm);
                 ui.add_enabled_ui(!state.license.busy, |ui| {
-                    if actions::quiet(ui, "Check status").clicked() {
+                    if actions::toolbar_compact(ui, "Check status").clicked() {
                         state.license_refresh_requested = true;
                     }
                 });
@@ -1557,7 +1557,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
             ui.add_enabled_ui(!state.license.busy, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = SPACING.sm;
-                    if actions::quiet(ui, "Check status").clicked() {
+                    if actions::toolbar_compact(ui, "Check status").clicked() {
                         state.license_refresh_requested = true;
                     }
                     if state.license_confirm_deactivate {
@@ -1568,7 +1568,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                         if actions::quiet(ui, "Cancel").clicked() {
                             state.license_confirm_deactivate = false;
                         }
-                    } else if actions::quiet(ui, "Deactivate this till").clicked() {
+                    } else if actions::toolbar_compact(ui, "Deactivate this till").clicked() {
                         state.license_confirm_deactivate = true;
                     }
                 });
@@ -1621,7 +1621,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                 };
                 ui.label(egui::RichText::new(id).size(TYPE.small).monospace());
                 if !state.settings.license.machine_id.is_empty()
-                    && actions::quiet_compact(ui, "Copy").clicked()
+                    && actions::toolbar_compact(ui, "Copy").clicked()
                 {
                     ui.ctx()
                         .copy_text(state.settings.license.machine_id.clone());
@@ -1637,7 +1637,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
                     let secret = &state.settings.license.deactivate_secret;
                     let shown = format!("{}…", &secret[..secret.len().min(8)]);
                     ui.label(egui::RichText::new(shown).size(TYPE.small).monospace());
-                    if actions::quiet_compact(ui, "Copy secret").clicked() {
+                    if actions::toolbar_compact(ui, "Copy secret").clicked() {
                         ui.ctx().copy_text(secret.clone());
                     }
                 });
@@ -1646,7 +1646,7 @@ pub(crate) fn license_card(ui: &mut egui::Ui, state: &mut State) {
             if activated {
                 ui.add_space(SPACING.sm);
                 ui.add_enabled_ui(!state.license.busy, |ui| {
-                    if actions::quiet_compact(ui, "Forget local license").clicked() {
+                    if actions::toolbar_compact(ui, "Forget local license").clicked() {
                         state.license_forget_requested = true;
                     }
                 });
