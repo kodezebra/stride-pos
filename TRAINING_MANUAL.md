@@ -457,8 +457,8 @@ The sale still records the exact price-list total and stores the rounding differ
 Pressing **Complete sale** writes the sale, takes the stock out, empties the cart, and puts the cursor back in the search field at the top of the screen. There is no confirmation panel and nothing to dismiss — the next customer's first item can be scanned immediately.
 
 - The **Change** you read before completing is what you hand over.
-- The slip is kept on the sale: `F2` **Transactions** → open the sale, which shows lines, amount paid, method and change. **Copy receipt** puts it on the clipboard as text, for a WhatsApp confirmation or a dispute.
-- **Save A4 PDF** writes that same slip to a file; **Open PDF** shows it in the computer's viewer. There is no button that sends it straight to a printer, so if a shop needs paper, print the saved file from the computer.
+- The slip is kept on the sale: `F2` **Transactions** → open the sale, which shows lines, amount paid, method and change.
+- **Print A4** sends that slip to the computer's printer. When no printer is configured it opens the PDF in the viewer, where you choose **Print**. **Open PDF** only shows the file. The **Print A4** button in the Transactions toolbar prints the list currently on screen.
 - A credit sale carries a marked **CREDIT SALE** block with what has been settled and what is still owed. On a reprint the balance is the balance *as of printing*, not the balance on the sale date.
 
 **If the queue is long:** the cart is already empty after a sale, so `Enter` on the scanner's next barcode starts the next sale. No keypress is needed to "start a new sale".
@@ -798,7 +798,7 @@ Tick each item only when the trainee has done it alone, without help. Sign at th
 - [ ] Takes a larger note and gives the right change
 - [ ] Explains rounding in one sentence
 - [ ] Completes a sale and starts a new one
-- [ ] Copies a receipt, saves it as an A4 PDF, and knows there is no direct print button
+- [ ] Prints a receipt on A4, and knows the PDF viewer's Print dialog is the fallback
 
 **End of day**
 
@@ -831,7 +831,7 @@ ONE SALE     F1 → scan / search / tap → Pay (Ctrl+Enter)
 FIX CART     − / + on the line; below 1 removes it
              Ctrl+P → Clear cart
 CHANGE       green = give back; red = still short
-             the slip stays on the sale: F2 → open it → Copy receipt
+             the slip stays on the sale: F2 → open it → Print A4
 
 ROUNDING     UGX/KES nearest 100 · TZS nearest 5,000
              cash only; the exact total is still recorded
