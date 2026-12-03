@@ -558,13 +558,12 @@ pub fn body(
     ui.vertical_centered(|ui| components::caption(ui, paper.footer_text()));
 }
 
-/// The same slip as plain text, for the clipboard.
+/// The same slip as plain text, used by tests to read the figures back.
 ///
-/// It is the receipt a customer can be sent rather than shown: a messaging app
-/// is where a disputed total actually gets discussed, and "look at my screen"
-/// does not travel. The order matches [`body`] so the two cannot tell different
-/// stories — the difference is only that text must carry the change itself,
-/// because there is no big green figure above it to do that job.
+/// The order matches [`body`] so the two cannot tell different stories — the
+/// difference is only that text must carry the change itself, because there is
+/// no big green figure above it to do that job.
+#[cfg(test)]
 pub fn plain(detail: &SaleDetail, paper: &Paper<'_>, currency: Currency) -> String {
     let mut out = String::new();
     for row in rows(detail, paper, currency, None) {
@@ -605,6 +604,7 @@ pub fn plain(detail: &SaleDetail, paper: &Paper<'_>, currency: Currency) -> Stri
 /// Padding rather than tabs: a tab stops at whatever the reader's editor decides
 /// is 4 or 8 columns, and a receipt that misaligns in the customer's messaging
 /// app is a receipt that looks wrong.
+#[cfg(test)]
 fn text_row(label: &str, value: &str) -> String {
     const COLUMN: usize = 30;
     let pad = COLUMN.saturating_sub(label.chars().count()).max(1);
@@ -615,7 +615,8 @@ fn text_row(label: &str, value: &str) -> String {
 ///
 /// A two-column header is only worth its line when both columns have something
 /// to say; an empty right column would otherwise leave trailing spaces in the
-/// copied text or an empty cell on screen.
+/// text rendering.
+#[cfg(test)]
 fn text_pair(label: &str, value: &str) -> String {
     match (label.trim().is_empty(), value.trim().is_empty()) {
         (true, true) => String::new(),
@@ -625,6 +626,7 @@ fn text_pair(label: &str, value: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn push_pair(out: &mut String, label: &str, value: &str) {
     let pair = text_pair(label, value);
     if !pair.is_empty() {
