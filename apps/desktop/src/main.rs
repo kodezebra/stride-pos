@@ -21,6 +21,7 @@
 //! | `scan.rs`     | the phone scanner: pairing, token, LAN listener    |
 //! | `settings.rs` | terminal configuration: appearance, later tax/printer |
 //! | `shell.rs`    | the frame: rail, sidebar, workspace, status bar    |
+//! | `update.rs`   | the quiet check for a newer release                |
 
 mod actions;
 mod auth;
@@ -48,6 +49,7 @@ mod shell;
 mod state;
 mod sync;
 mod theme;
+mod update;
 
 use std::process::ExitCode;
 

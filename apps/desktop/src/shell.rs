@@ -57,6 +57,16 @@ pub struct PosShell {
     /// License activation calls. Also process-owned: a request started on the
     /// License card must finish after the operator navigates away.
     license: crate::license::Service,
+    /// The once-a-day release check. Its worker is process-owned so a slow
+    /// website cannot delay the first frame of a shift.
+    update: crate::update::Service,
+    /// When the manifest was last checked. Kept in memory: a till that opens
+    /// every day hears about new releases without polling while it runs.
+    update_checked: Option<std::time::Instant>,
+    /// A newer release, until the operator dismisses it.
+    update_notice: Option<crate::update::Notice>,
+    /// Dismissed by version, so the next release shows the banner again.
+    update_dismissed: Option<String>,
     /// When the automatic backup was last *looked at*. Not when one was last
     /// written: the file name is that record, and a restored database carries
     /// its own.
@@ -82,6 +92,10 @@ impl PosShell {
             sync: crate::sync::service::Service::new(db_path),
             firewall: crate::firewall::Service::new(),
             license: crate::license::Service::new(),
+            update: crate::update::Service::new(),
+            update_checked: None,
+            update_notice: None,
+            update_dismissed: None,
             backup_checked: None,
             brand_logo: None,
         };
@@ -161,6 +175,29 @@ impl PosShell {
         // will not remember to copy it. Runs before anything is drawn so a slow
         // `VACUUM` delays the first frame, not a click.
         self.auto_backup();
+
+        // One quiet manifest check a day. A slow or offline website only writes
+        // to the log; it never puts an error in front of someone selling.
+        let now = std::time::Instant::now();
+        if self
+            .update_checked
+            .is_none_or(|at| now.duration_since(at) >= crate::update::CHECK_EVERY)
+        {
+            self.update_checked = Some(now);
+            self.update.check();
+        }
+        for done in self.update.poll() {
+            match done {
+                crate::update::Done::Available(notice) => {
+                    self.update_notice = Some(notice);
+                    ui.ctx().request_repaint();
+                }
+                crate::update::Done::Current => self.update_notice = None,
+                crate::update::Done::Unavailable(message) => {
+                    tracing::debug!(error = %message, "update check skipped");
+                }
+            }
+        }
 
         // The phone scanner and till-to-till sync live for the process, not for
         // the screen that enabled them. Sync first so a switch flipped on the
@@ -652,7 +689,13 @@ impl PosShell {
     fn draw_frame(&mut self, ui: &mut egui::Ui) {
         // Borrow the fields separately: the closures below need `state` mutably
         // while the frame reads `modules`.
-        let Self { state, modules, .. } = self;
+        let Self {
+            state,
+            modules,
+            update_notice,
+            update_dismissed,
+            ..
+        } = self;
 
         let active = state.module;
         let role = state
@@ -734,6 +777,42 @@ impl PosShell {
         }
 
         regions::workspace(ui, |ui| {
+            // The update notice sits above the page, outside its scroll area,
+            // so it stays visible however long the list underneath is. It is
+            // the only thing the app does with the manifest: open a browser at
+            // the release page, leave the download and install to the shop.
+            if let Some(notice) = update_notice.as_ref()
+                && update_dismissed.as_ref() != Some(&notice.version)
+            {
+                let palette = ui_kit::theme::current(ui.ctx());
+                egui::Frame::new()
+                    .fill(egui::Color32::from(palette.accent_soft))
+                    .inner_margin(egui::Margin::symmetric(SPACING.md as i8, SPACING.sm as i8))
+                    .corner_radius(egui::CornerRadius::same(RADII.sm as u8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Update available: {}",
+                                    notice.version
+                                ))
+                                .strong(),
+                            );
+                            ui.add_space(SPACING.md);
+                            if crate::actions::primary_compact(ui, "Download").clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(&notice.url));
+                            }
+                            if crate::actions::quiet_compact(ui, "Not now").clicked() {
+                                *update_dismissed = Some(notice.version.clone());
+                            }
+                        });
+                        if !notice.notes.is_empty() {
+                            ui.label(egui::RichText::new(&notice.notes).small());
+                        }
+                    });
+                ui.add_space(SPACING.md);
+            }
+
             // A view with more than one page shows its tabs where a page title
             // would go. Sell has one page, so it gets no tab strip: the counter
             // is the counter, and its page bar carries the scan field alone.
