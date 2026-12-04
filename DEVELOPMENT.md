@@ -300,6 +300,20 @@ gate refuses anything that would not load there.
 | Windows | `RUSTFLAGS=-C target-feature=+crt-static` for `x86_64-pc-windows-msvc`; the release job checks with `dumpbin /dependents` that no VC++ runtime is imported. |
 | Rust | Nothing is pinned. CI installs the current stable inside the build image, and the gate below fails the release if a compiler upgrade raises the floor. No `rust-toolchain.toml`: rustup matches that file by name, so it would make every developer download whatever version it names. |
 
+## Update notices
+
+The till checks `site/latest.json` once a day on a worker thread. If it names a
+newer version, a banner offers a **Download** button that opens the release page
+in the browser; the shop owner still downloads and installs the package. An
+offline check is silent and never blocks selling, and dismissing a notice hides
+only that version.
+
+`latest.json` is published by `deploy-pages.yml` from `main`. As part of every
+release, merge a change that sets `version` to the new tag's number (`pos-v1.2.3`
+→ `1.2.3`) and keeps `url` on this project's releases page. The app compares its
+own `CARGO_PKG_VERSION` with that field, so a stale manifest simply shows
+nothing.
+
 ## Staff
 
 `auth.rs` holds the roles, the credential rules, the lockout, the lock screen,
