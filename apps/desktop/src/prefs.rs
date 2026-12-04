@@ -15,9 +15,6 @@ pub struct Prefs {
     /// landing on the wrong screen.
     pub version: u32,
 
-    /// The module that was open, as an index into [`crate::modules::all`].
-    pub module: usize,
-
     /// Per-module sidebar visibility.
     ///
     /// A `Vec` rather than a fixed array: adding a module must not invalidate an
@@ -31,21 +28,15 @@ impl Prefs {
 
     /// Move a file written by an older build onto the current module list.
     ///
-    /// Stock used to be its own module at index 6; it now lives in Catalog, and
-    /// Restock moved down from 7 to 6. A saved screen that no longer exists
-    /// opens the nearest one instead of a blank page.
+    /// Stock used to be its own module at index 6; it now lives in Catalog, so
+    /// the old sidebar row has to be dropped for the modules after it to keep
+    /// their own open/closed habit. Which screen opens at boot is not a habit:
+    /// the till always starts on Sell.
     pub fn normalize(&mut self) {
         if self.version >= Self::CURRENT {
             return;
         }
 
-        self.module = match self.module {
-            6 => crate::modules::PRODUCTS,
-            7 => crate::modules::PURCHASES,
-            other => other,
-        };
-        // Drop the Stock row from the saved sidebar state, so the modules after
-        // it keep their own open/closed habit.
         if self.sidebar.len() > 6 {
             self.sidebar.remove(6);
         }
@@ -57,7 +48,6 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             version: Self::CURRENT,
-            module: 0,
             sidebar: Vec::new(),
         }
     }
@@ -68,46 +58,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_saved_stock_screen_lands_on_the_catalog() {
+    fn the_old_stock_sidebar_row_is_dropped() {
         let mut prefs = Prefs {
             version: 0,
-            module: 6,
             sidebar: vec![false; 8],
         };
 
         prefs.normalize();
 
-        assert_eq!(prefs.module, crate::modules::PRODUCTS);
         assert_eq!(prefs.sidebar.len(), 7);
         assert_eq!(prefs.version, Prefs::CURRENT);
-    }
-
-    #[test]
-    fn a_saved_restock_screen_follows_it_down_one() {
-        let mut prefs = Prefs {
-            version: 0,
-            module: 7,
-            sidebar: Vec::new(),
-        };
-
-        prefs.normalize();
-
-        assert_eq!(prefs.module, crate::modules::PURCHASES);
-        assert_eq!(prefs.module, 6);
     }
 
     #[test]
     fn a_current_file_is_left_alone() {
         let mut prefs = Prefs {
             version: Prefs::CURRENT,
-            module: 6,
             sidebar: vec![true; 7],
         };
 
         prefs.normalize();
 
-        assert_eq!(prefs.module, 6);
         assert_eq!(prefs.sidebar.len(), 7);
+    }
+
+    #[test]
+    fn a_file_with_a_saved_module_still_loads() {
+        // Files written before this field was removed carry `module`. Serde
+        // ignores it, so the till still opens and starts on Sell.
+        let prefs: Prefs =
+            serde_json::from_str(r#"{"version":1,"module":5,"sidebar":[]}"#).expect("load");
+
+        assert_eq!(prefs.version, Prefs::CURRENT);
+        assert!(prefs.sidebar.is_empty());
     }
 
     #[test]
