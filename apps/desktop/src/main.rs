@@ -106,15 +106,11 @@ fn main() -> ExitCode {
 
         let prefs_path = ctx.config_path("prefs.json");
         let mut prefs: prefs::Prefs = config::load_or_default(&prefs_path)?;
-        // Move a file written before a module moved onto the current list. The
-        // saved screen is a habit, so an old index must open the nearest page
-        // rather than whichever module inherited its number.
+        // Move an old sidebar list onto the current module layout. The screen
+        // itself is never restored: a till opens at the counter, ready to sell.
         prefs.normalize();
 
-        // A prefs file from a build with more modules must not index past the
-        // end of the list. Clamp rather than crash: the user's habit is worth
-        // less than their till opening.
-        let module = prefs.module.min(modules::COUNT.saturating_sub(1));
+        let module = modules::SELL;
 
         // The currency belongs to the install, stored in the database with the
         // amounts it names. Absent means this is a fresh till: default the frame

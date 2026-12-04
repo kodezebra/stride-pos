@@ -85,8 +85,9 @@ pub const SUPPLIERS: usize = 5;
 pub const PURCHASES: usize = 6;
 pub const CUSTOMERS: usize = 7;
 
-/// Number of modules. Used to clamp a persisted index from an older or newer
-/// build before it is used as an array index.
+/// Number of modules. The index constants are permanent, so the tests pin the
+/// table against this count when a module is added or reordered.
+#[cfg(test)]
 pub const COUNT: usize = 8;
 
 // ---------------------------------------------------------------------------
